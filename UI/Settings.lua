@@ -6,10 +6,33 @@ LockSmithPro.UI = LockSmithPro.UI or {}
 
 local settingsCategory = nil
 local settingsPanel = nil
+local refreshPanel
 local adMsgBox = nil
 local lowSkillBox = nil
 local thanksBox = nil
 local boxStatLines = {}
+
+function LockSmithPro.UI:AddEditBoxFocusOutline(editBox, container)
+    local field = container or editBox
+    local outline = CreateFrame("Frame", nil, field, "BackdropTemplate")
+    outline:SetAllPoints(field)
+    outline:EnableMouse(false)
+    outline:SetBackdrop({edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1})
+
+    local function ShowIdleOutline()
+        -- InputBoxTemplate already provides the idle border for single-line fields.
+        outline:SetBackdropBorderColor(0.58, 0.47, 0.32, container and 0.85 or 0)
+    end
+
+    ShowIdleOutline()
+    editBox:EnableMouse(true)
+    -- Replace InputBoxTemplate's select-all handler so a click places the caret.
+    editBox:SetScript("OnEditFocusGained", function()
+        outline:SetBackdropBorderColor(1, 0.77, 0.32, 1)
+    end)
+    editBox:HookScript("OnEditFocusLost", ShowIdleOutline)
+    editBox:HookScript("OnHide", function(self) self:ClearFocus() end)
+end
 
 local function GetDefaultMessage(key)
     local defaults = LockSmithPro.DefaultSettings
@@ -24,7 +47,7 @@ local function RefreshMessageFields()
 
     if adMsgBox then
         local msg = LockSmithProDB.adMessage
-        if type(msg) ~= "string" or msg == "" then
+        if type(msg) ~= "string" then
             msg = GetDefaultMessage("adMessage")
         end
         adMsgBox:SetText(msg)
@@ -34,7 +57,7 @@ local function RefreshMessageFields()
 
     if lowSkillBox then
         local msg = LockSmithProDB.lowSkillMessage
-        if type(msg) ~= "string" or msg == "" then
+        if type(msg) ~= "string" then
             msg = GetDefaultMessage("lowSkillMessage")
         end
         lowSkillBox:SetText(msg)
@@ -44,7 +67,7 @@ local function RefreshMessageFields()
 
     if thanksBox then
         local msg = LockSmithProDB.thankYouMessage
-        if type(msg) ~= "string" or msg == "" then
+        if type(msg) ~= "string" then
             msg = GetDefaultMessage("thankYouMessage")
         end
         thanksBox:SetText(msg)
@@ -86,12 +109,24 @@ local function RefreshStats()
     end
 end
 
+function LockSmithPro.UI:RefreshVisibleSettingsStats()
+    if settingsPanel and settingsPanel:IsVisible() then RefreshStats() end
+end
+
 local function CreateSettingsPanel()
     -- Main settings frame
     local panel = CreateFrame("Frame", "LockSmithProSettingsPanel", UIParent)
     panel.name = "LockSmithPro"
     settingsPanel = panel
-    panel:SetScript("OnShow", RefreshMessageFields)
+    local refreshChecks = {}
+    local function TrackCheckbox(checkbox, key, group)
+        local function Refresh()
+            local settings = group and LockSmithProDB[group] or LockSmithProDB
+            checkbox:SetChecked(settings[key])
+        end
+        refreshChecks[#refreshChecks + 1] = Refresh
+        Refresh()
+    end
 
     -- Scroll frame for settings
     local scrollFrame = CreateFrame("ScrollFrame", "LockSmithProScrollFrame", panel, "UIPanelScrollFrameTemplate")
@@ -113,7 +148,7 @@ local function CreateSettingsPanel()
     -- Version
     local version = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     version:SetPoint("TOPLEFT", 16, yOffset)
-    version:SetText("Version 1.1.2")
+    version:SetText("Version " .. LockSmithPro.version)
     yOffset = yOffset - 30
 
     -- ================================
@@ -126,36 +161,26 @@ local function CreateSettingsPanel()
     yOffset = yOffset - 20
 
     -- Start/Stop button
+    local statusText = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     local startStopBtn = CreateFrame("Button", "LockSmithProStartStopBtn", scrollChild, "GameMenuButtonTemplate")
     startStopBtn:SetPoint("TOPLEFT", 16, yOffset)
     startStopBtn:SetSize(120, 25)
-    startStopBtn:SetText(LockSmithPro:IsRunning() and "Stop" or "Start")
-    startStopBtn:SetScript("OnClick", function(self)
-        LockSmithPro:Toggle()
-        self:SetText(LockSmithPro:IsRunning() and "Stop" or "Start")
-
-        -- Update status text
-        local statusText = _G["LockSmithProStatusText"]
-        if statusText then
-            if LockSmithPro:IsRunning() then
-                local skill, maxSkill = LockSmithPro.Skills:GetLockpickingSkill()
-                statusText:SetText("|cff00ff00Status: Running|r (Skill: " .. LockSmithPro.Skills:GetDisplayText() .. ")")
-            else
-                statusText:SetText("|cffff0000Status: Stopped|r")
-            end
+    local function RefreshStatus()
+        startStopBtn:SetText(LockSmithPro:IsRunning() and "Stop" or "Start")
+        if LockSmithPro:IsRunning() then
+            statusText:SetText("|cff00ff00Status: Running|r (Skill: " .. LockSmithPro.Skills:GetDisplayText() .. ")")
+        else
+            statusText:SetText("|cffff0000Status: Stopped|r")
         end
+    end
+    startStopBtn:SetScript("OnClick", function()
+        LockSmithPro:Toggle()
+        RefreshStatus()
     end)
     yOffset = yOffset - 35
 
     -- Status text
-    local statusText = scrollChild:CreateFontString("LockSmithProStatusText", "ARTWORK", "GameFontNormal")
     statusText:SetPoint("TOPLEFT", 16, yOffset)
-    if LockSmithPro:IsRunning() then
-        local skill, maxSkill = LockSmithPro.Skills:GetLockpickingSkill()
-        statusText:SetText("|cff00ff00Status: Running|r (Skill: " .. LockSmithPro.Skills:GetDisplayText() .. ")")
-    else
-        statusText:SetText("|cffff0000Status: Stopped|r")
-    end
     yOffset = yOffset - 25
 
     local statusNote = scrollChild:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
@@ -176,7 +201,7 @@ local function CreateSettingsPanel()
     local tradeCheckbox = CreateFrame("CheckButton", "LockSmithProTradeCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     tradeCheckbox:SetPoint("TOPLEFT", 16, yOffset)
     _G[tradeCheckbox:GetName() .. "Text"]:SetText("Monitor Trade Channel")
-    tradeCheckbox:SetChecked(LockSmithProDB.monitorTrade)
+    TrackCheckbox(tradeCheckbox, "monitorTrade")
     tradeCheckbox:SetScript("OnClick", function(self)
         LockSmithProDB.monitorTrade = self:GetChecked()
     end)
@@ -186,7 +211,7 @@ local function CreateSettingsPanel()
         local servicesCheckbox = CreateFrame("CheckButton", "LockSmithProServicesCheck", scrollChild, "ChatConfigCheckButtonTemplate")
         servicesCheckbox:SetPoint("TOPLEFT", 16, yOffset)
         _G[servicesCheckbox:GetName() .. "Text"]:SetText("Monitor Services Channel")
-        servicesCheckbox:SetChecked(LockSmithProDB.monitorServices)
+        TrackCheckbox(servicesCheckbox, "monitorServices")
         servicesCheckbox:SetScript("OnClick", function(self)
             LockSmithProDB.monitorServices = self:GetChecked()
         end)
@@ -197,7 +222,7 @@ local function CreateSettingsPanel()
     local generalCheckbox = CreateFrame("CheckButton", "LockSmithProGeneralCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     generalCheckbox:SetPoint("TOPLEFT", 16, yOffset)
     _G[generalCheckbox:GetName() .. "Text"]:SetText("Monitor General Channel")
-    generalCheckbox:SetChecked(LockSmithProDB.monitorGeneral)
+    TrackCheckbox(generalCheckbox, "monitorGeneral")
     generalCheckbox:SetScript("OnClick", function(self)
         LockSmithProDB.monitorGeneral = self:GetChecked()
     end)
@@ -207,7 +232,7 @@ local function CreateSettingsPanel()
     local lfgCheckbox = CreateFrame("CheckButton", "LockSmithProLFGCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     lfgCheckbox:SetPoint("TOPLEFT", 16, yOffset)
     _G[lfgCheckbox:GetName() .. "Text"]:SetText("Monitor LookingForGroup Channel")
-    lfgCheckbox:SetChecked(LockSmithProDB.monitorLFG)
+    TrackCheckbox(lfgCheckbox, "monitorLFG")
     lfgCheckbox:SetScript("OnClick", function(self)
         LockSmithProDB.monitorLFG = self:GetChecked()
     end)
@@ -217,7 +242,7 @@ local function CreateSettingsPanel()
     local whisperCheckbox = CreateFrame("CheckButton", "LockSmithProWhisperCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     whisperCheckbox:SetPoint("TOPLEFT", 16, yOffset)
     _G[whisperCheckbox:GetName() .. "Text"]:SetText("Monitor Whispers")
-    whisperCheckbox:SetChecked(LockSmithProDB.monitorWhisper)
+    TrackCheckbox(whisperCheckbox, "monitorWhisper")
     whisperCheckbox:SetScript("OnClick", function(self)
         LockSmithProDB.monitorWhisper = self:GetChecked()
     end)
@@ -227,7 +252,7 @@ local function CreateSettingsPanel()
     local soundCheckbox = CreateFrame("CheckButton", "LockSmithProSoundCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     soundCheckbox:SetPoint("TOPLEFT", 16, yOffset)
     _G[soundCheckbox:GetName() .. "Text"]:SetText("Play Sound Effects")
-    soundCheckbox:SetChecked(LockSmithProDB.playSoundEffects)
+    TrackCheckbox(soundCheckbox, "playSoundEffects")
     soundCheckbox:SetScript("OnClick", function(self)
         LockSmithProDB.playSoundEffects = self:GetChecked()
     end)
@@ -237,7 +262,7 @@ local function CreateSettingsPanel()
     local debugChatCheckbox = CreateFrame("CheckButton", "LockSmithProDebugChatCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     debugChatCheckbox:SetPoint("TOPLEFT", 16, yOffset)
     _G[debugChatCheckbox:GetName() .. "Text"]:SetText("Show Debug Logs in Chat")
-    debugChatCheckbox:SetChecked(LockSmithProDB.debugChat == true)
+    TrackCheckbox(debugChatCheckbox, "debugChat")
     debugChatCheckbox:SetScript("OnClick", function(self)
         LockSmithProDB.debugChat = self:GetChecked() == true
     end)
@@ -247,7 +272,7 @@ local function CreateSettingsPanel()
     local autoMarkSelfCheckbox = CreateFrame("CheckButton", "LockSmithProAutoMarkSelfCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     autoMarkSelfCheckbox:SetPoint("TOPLEFT", 16, yOffset)
     _G[autoMarkSelfCheckbox:GetName() .. "Text"]:SetText("Auto-mark Self with Star (Party Leader)")
-    autoMarkSelfCheckbox:SetChecked(LockSmithProDB.autoMarkSelf)
+    TrackCheckbox(autoMarkSelfCheckbox, "autoMarkSelf")
     autoMarkSelfCheckbox:SetScript("OnClick", function(self)
         LockSmithProDB.autoMarkSelf = self:GetChecked()
     end)
@@ -257,7 +282,7 @@ local function CreateSettingsPanel()
     local autoMarkCustomersCheckbox = CreateFrame("CheckButton", "LockSmithProAutoMarkCustomersCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     autoMarkCustomersCheckbox:SetPoint("TOPLEFT", 16, yOffset)
     _G[autoMarkCustomersCheckbox:GetName() .. "Text"]:SetText("Auto-mark Customers with Raid Icons")
-    autoMarkCustomersCheckbox:SetChecked(LockSmithProDB.autoMarkCustomers)
+    TrackCheckbox(autoMarkCustomersCheckbox, "autoMarkCustomers")
     autoMarkCustomersCheckbox:SetScript("OnClick", function(self)
         LockSmithProDB.autoMarkCustomers = self:GetChecked()
     end)
@@ -279,11 +304,12 @@ local function CreateSettingsPanel()
     yOffset = yOffset - 20
 
     -- Ad message editbox
-    adMsgBox = CreateFrame("EditBox", "LockSmithProAdMsgBox", scrollChild, "InputBoxTemplate")
+    adMsgBox = CreateFrame("EditBox", nil, scrollChild, "InputBoxTemplate")
     adMsgBox:SetPoint("TOPLEFT", 16, yOffset)
     adMsgBox:SetSize(450, 30)
     adMsgBox:SetText(LockSmithProDB.adMessage)
     adMsgBox:SetAutoFocus(false)
+    LockSmithPro.UI:AddEditBoxFocusOutline(adMsgBox)
     adMsgBox:SetScript("OnTextChanged", function(self)
         LockSmithProDB.adMessage = self:GetText()
     end)
@@ -339,7 +365,7 @@ local function CreateSettingsPanel()
     local adTradeCheck = CreateFrame("CheckButton", "LockSmithProAdTradeCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     adTradeCheck:SetPoint("TOPLEFT", 16, yOffset)
     _G[adTradeCheck:GetName() .. "Text"]:SetText("Trade Channel")
-    adTradeCheck:SetChecked(LockSmithProDB.adChannels.trade)
+    TrackCheckbox(adTradeCheck, "trade", "adChannels")
     adTradeCheck:SetScript("OnClick", function(self)
         LockSmithProDB.adChannels.trade = self:GetChecked()
     end)
@@ -349,7 +375,7 @@ local function CreateSettingsPanel()
         local adServicesCheck = CreateFrame("CheckButton", "LockSmithProAdServicesCheck", scrollChild, "ChatConfigCheckButtonTemplate")
         adServicesCheck:SetPoint("TOPLEFT", 16, yOffset)
         _G[adServicesCheck:GetName() .. "Text"]:SetText("Services Channel")
-        adServicesCheck:SetChecked(LockSmithProDB.adChannels.services)
+        TrackCheckbox(adServicesCheck, "services", "adChannels")
         adServicesCheck:SetScript("OnClick", function(self)
             LockSmithProDB.adChannels.services = self:GetChecked()
         end)
@@ -360,7 +386,7 @@ local function CreateSettingsPanel()
     local adGeneralCheck = CreateFrame("CheckButton", "LockSmithProAdGeneralCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     adGeneralCheck:SetPoint("TOPLEFT", 16, yOffset)
     _G[adGeneralCheck:GetName() .. "Text"]:SetText("General Channel")
-    adGeneralCheck:SetChecked(LockSmithProDB.adChannels.general)
+    TrackCheckbox(adGeneralCheck, "general", "adChannels")
     adGeneralCheck:SetScript("OnClick", function(self)
         LockSmithProDB.adChannels.general = self:GetChecked()
     end)
@@ -370,7 +396,7 @@ local function CreateSettingsPanel()
     local adLFGCheck = CreateFrame("CheckButton", "LockSmithProAdLFGCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     adLFGCheck:SetPoint("TOPLEFT", 16, yOffset)
     _G[adLFGCheck:GetName() .. "Text"]:SetText("LookingForGroup Channel")
-    adLFGCheck:SetChecked(LockSmithProDB.adChannels.lfg)
+    TrackCheckbox(adLFGCheck, "lfg", "adChannels")
     adLFGCheck:SetScript("OnClick", function(self)
         LockSmithProDB.adChannels.lfg = self:GetChecked()
     end)
@@ -380,7 +406,7 @@ local function CreateSettingsPanel()
     local adYellCheck = CreateFrame("CheckButton", "LockSmithProAdYellCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     adYellCheck:SetPoint("TOPLEFT", 16, yOffset)
     _G[adYellCheck:GetName() .. "Text"]:SetText("Yell")
-    adYellCheck:SetChecked(LockSmithProDB.adChannels.yell)
+    TrackCheckbox(adYellCheck, "yell", "adChannels")
     adYellCheck:SetScript("OnClick", function(self)
         LockSmithProDB.adChannels.yell = self:GetChecked()
     end)
@@ -390,7 +416,7 @@ local function CreateSettingsPanel()
     local timerCheckbox = CreateFrame("CheckButton", "LockSmithProTimerCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     timerCheckbox:SetPoint("TOPLEFT", 16, yOffset)
     _G[timerCheckbox:GetName() .. "Text"]:SetText("Enable Auto-Advertisement Timer")
-    timerCheckbox:SetChecked(LockSmithProDB.adTimerEnabled)
+    TrackCheckbox(timerCheckbox, "adTimerEnabled")
     timerCheckbox:SetScript("OnClick", function(self)
         LockSmithProDB.adTimerEnabled = self:GetChecked()
         if self:GetChecked() and LockSmithPro:IsRunning() then
@@ -406,12 +432,13 @@ local function CreateSettingsPanel()
     timerSlider:SetPoint("TOPLEFT", 16, yOffset)
     timerSlider:SetMinMaxValues(30, 600)
     timerSlider:SetValue(LockSmithProDB.adTimerInterval or 60)
-    timerSlider:SetValueStep(30)
+    timerSlider:SetValueStep(10)
     timerSlider:SetObeyStepOnDrag(true)
     _G[timerSlider:GetName() .. "Low"]:SetText("30s")
     _G[timerSlider:GetName() .. "High"]:SetText("10m")
     _G[timerSlider:GetName() .. "Text"]:SetText("Timer Interval: " .. (LockSmithProDB.adTimerInterval or 60) .. "s")
     timerSlider:SetScript("OnValueChanged", function(self, value)
+        if LockSmithProDB.adTimerInterval == value then return end
         LockSmithProDB.adTimerInterval = value
         _G[self:GetName() .. "Text"]:SetText("Timer Interval: " .. value .. "s")
         if LockSmithProDB.adTimerEnabled and LockSmithPro:IsRunning() then
@@ -433,14 +460,14 @@ local function CreateSettingsPanel()
     local matchInviteCheck = CreateFrame("CheckButton", "LockSmithProMatchInviteCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     matchInviteCheck:SetPoint("TOPLEFT", 16, yOffset)
     _G[matchInviteCheck:GetName() .. "Text"]:SetText("Auto-invite matching requests (when permitted by the client)")
-    matchInviteCheck:SetChecked(LockSmithProDB.autoInviteOnMatch)
+    TrackCheckbox(matchInviteCheck, "autoInviteOnMatch")
     matchInviteCheck:SetScript("OnClick", function(self) LockSmithProDB.autoInviteOnMatch = self:GetChecked() end)
     yOffset = yOffset - 25
 
     local autoInviteCheck = CreateFrame("CheckButton", "LockSmithProAutoInviteCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     autoInviteCheck:SetPoint("TOPLEFT", 16, yOffset)
     _G[autoInviteCheck:GetName() .. "Text"]:SetText("Auto-invite whisper senders")
-    autoInviteCheck:SetChecked(LockSmithProDB.autoInviteWhisper)
+    TrackCheckbox(autoInviteCheck, "autoInviteWhisper")
     autoInviteCheck:SetScript("OnClick", function(self)
         LockSmithProDB.autoInviteWhisper = self:GetChecked()
     end)
@@ -450,7 +477,7 @@ local function CreateSettingsPanel()
     local popupWhisperCheck = CreateFrame("CheckButton", "LockSmithProPopupWhisperCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     popupWhisperCheck:SetPoint("TOPLEFT", 16, yOffset)
     _G[popupWhisperCheck:GetName() .. "Text"]:SetText("Popup on any whisper (even without keywords)")
-    popupWhisperCheck:SetChecked(LockSmithProDB.popupOnAnyWhisper)
+    TrackCheckbox(popupWhisperCheck, "popupOnAnyWhisper")
     popupWhisperCheck:SetScript("OnClick", function(self)
         LockSmithProDB.popupOnAnyWhisper = self:GetChecked()
     end)
@@ -460,7 +487,7 @@ local function CreateSettingsPanel()
     local lowSkillCheck = CreateFrame("CheckButton", "LockSmithProLowSkillCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     lowSkillCheck:SetPoint("TOPLEFT", 16, yOffset)
     _G[lowSkillCheck:GetName() .. "Text"]:SetText("Whisper when skill is too low")
-    lowSkillCheck:SetChecked(LockSmithProDB.lowSkillWhisper)
+    TrackCheckbox(lowSkillCheck, "lowSkillWhisper")
     lowSkillCheck:SetScript("OnClick", function(self)
         LockSmithProDB.lowSkillWhisper = self:GetChecked()
     end)
@@ -473,11 +500,12 @@ local function CreateSettingsPanel()
     yOffset = yOffset - 20
 
     -- Low skill message editbox
-    lowSkillBox = CreateFrame("EditBox", "LockSmithProLowSkillBox", scrollChild, "InputBoxTemplate")
+    lowSkillBox = CreateFrame("EditBox", nil, scrollChild, "InputBoxTemplate")
     lowSkillBox:SetPoint("TOPLEFT", 16, yOffset)
     lowSkillBox:SetSize(450, 30)
     lowSkillBox:SetText(LockSmithProDB.lowSkillMessage)
     lowSkillBox:SetAutoFocus(false)
+    LockSmithPro.UI:AddEditBoxFocusOutline(lowSkillBox)
     lowSkillBox:SetScript("OnTextChanged", function(self)
         LockSmithProDB.lowSkillMessage = self:GetText()
     end)
@@ -509,7 +537,7 @@ local function CreateSettingsPanel()
     local thankYouCheck = CreateFrame("CheckButton", "LockSmithProThankYouCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     thankYouCheck:SetPoint("TOPLEFT", 16, yOffset)
     _G[thankYouCheck:GetName() .. "Text"]:SetText("Whisper after receiving a tip")
-    thankYouCheck:SetChecked(LockSmithProDB.thankYouWhisper)
+    TrackCheckbox(thankYouCheck, "thankYouWhisper")
     thankYouCheck:SetScript("OnClick", function(self)
         LockSmithProDB.thankYouWhisper = self:GetChecked()
     end)
@@ -522,11 +550,12 @@ local function CreateSettingsPanel()
     yOffset = yOffset - 20
 
     -- Thank-you message editbox
-    thanksBox = CreateFrame("EditBox", "LockSmithProThankYouBox", scrollChild, "InputBoxTemplate")
+    thanksBox = CreateFrame("EditBox", nil, scrollChild, "InputBoxTemplate")
     thanksBox:SetPoint("TOPLEFT", 16, yOffset)
     thanksBox:SetSize(450, 30)
     thanksBox:SetText(LockSmithProDB.thankYouMessage)
     thanksBox:SetAutoFocus(false)
+    LockSmithPro.UI:AddEditBoxFocusOutline(thanksBox)
     thanksBox:SetScript("OnTextChanged", function(self)
         LockSmithProDB.thankYouMessage = self:GetText()
     end)
@@ -644,23 +673,7 @@ local function CreateSettingsPanel()
     resetStatsBtn:SetPoint("TOPLEFT", 16, yOffset)
     resetStatsBtn:SetSize(120, 25)
     resetStatsBtn:SetText("Reset Stats")
-    resetStatsBtn:SetScript("OnClick", function(self)
-        LockSmithPro.Statistics:ResetStats()
-
-        _G["LockSmithProTotalGoldText"]:SetText("Total Gold Earned: 0c")
-        _G["LockSmithProTotalJobsText"]:SetText("Total Jobs Completed: 0")
-        _G["LockSmithProTotalBoxesText"]:SetText("Total Boxes Opened: 0")
-        _G["LockSmithProAvgTipText"]:SetText("Average Tip: 0c")
-        _G["LockSmithProLastSessionText"]:SetText("Last Session: 0c")
-
-        for key, line in pairs(boxStatLines) do
-            local data = LockSmithPro.BoxDatabase[key]
-            local name = data and data.name or key
-            line:SetText(name .. ": 0")
-        end
-
-        print("|cff00ff00LockSmithPro:|r Statistics reset!")
-    end)
+    resetStatsBtn:SetScript("OnClick", LockSmithPro.Dashboard.ConfirmStatsReset)
 
     -- Register with interface options (compat for old/new APIs)
     if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
@@ -673,7 +686,17 @@ local function CreateSettingsPanel()
     end
 
     scrollChild:SetHeight(math.abs(yOffset) + 70)
-    RefreshMessageFields()
+    refreshPanel = function()
+        RefreshStatus()
+        RefreshMessageFields()
+        RefreshStats()
+        for _, Refresh in ipairs(refreshChecks) do Refresh() end
+        local interval = LockSmithProDB.adTimerInterval
+        timerSlider:SetValue(interval)
+        _G[timerSlider:GetName() .. "Text"]:SetText("Timer Interval: " .. interval .. "s")
+    end
+    panel:SetScript("OnShow", refreshPanel)
+    refreshPanel()
 
     return panel
 end
@@ -685,8 +708,7 @@ function LockSmithPro.UI:OpenSettingsGUI()
         CreateSettingsPanel()
     end
 
-    RefreshMessageFields()
-    RefreshStats()  -- Auto-refresh statistics when panel opens
+    refreshPanel()
 
     -- Open interface options to our panel (call twice due to Blizzard bug on legacy UI)
     if Settings and Settings.OpenToCategory and settingsCategory then

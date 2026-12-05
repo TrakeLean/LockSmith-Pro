@@ -31,7 +31,7 @@ function LockSmithPro.AutoResponse:SendThankYouWhisper(target, tipAmount)
     if not LockSmithProDB or not LockSmithProDB.thankYouWhisper then
         return false
     end
-    if not target or target == "" then
+    if not LockSmithPro.Compat:NameKey(target) then
         return false
     end
 
@@ -65,13 +65,15 @@ function LockSmithPro.AutoResponse:DraftThankYou()
         return
     end
 
-    if not ChatFrameUtil or not ChatFrameUtil.ChooseBoxForSend or not ChatFrameUtil.ActivateChat
-        or draft.message:find("^%s*/") then
+    local editBox
+    if ChatFrameUtil and ChatFrameUtil.ChooseBoxForSend and ChatFrameUtil.ActivateChat
+        and not draft.message:find("^%s*/") then
+        editBox = ChatFrameUtil.ChooseBoxForSend()
+    end
+    if not editBox then
         print("|cff00ff00LockSmithPro:|r Whisper " .. draft.target .. " manually: " .. draft.message)
         return
     end
-
-    local editBox = ChatFrameUtil.ChooseBoxForSend()
     -- Set the full recipient directly so a Forever surname is never parsed as message text.
     editBox:SetTellTarget(draft.target)
     editBox:SetChatType("WHISPER")

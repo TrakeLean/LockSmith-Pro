@@ -109,23 +109,34 @@ function LockSmithPro.Utils:IsServicesChannel(zoneChannelID, name)
         or (_G.TRADE_SERVICES and baseName == _G.TRADE_SERVICES:lower())
 end
 
-function LockSmithPro.Utils:GetServicesChannelID()
+function LockSmithPro.Utils:GetBuiltInChannelID(zoneChannelID, fallbackName)
     local getInfo = C_ChatInfo and C_ChatInfo.GetChannelInfoFromIdentifier
     if getInfo and GetChannelList then
         local channels = {GetChannelList()}
         for i = 1, #channels, 3 do
             local id = channels[i]
-            if not channels[i + 2] then
+            if LockSmithPro.Compat:IsNumber(id) and id > 0 and not channels[i + 2] then
                 local info = getInfo(tostring(id))
-                if info and self:IsServicesChannel(info.zoneChannelID, info.name) then
-                    return id
+                if info and LockSmithPro.Compat:IsNumber(info.zoneChannelID) then
+                    if info.zoneChannelID == zoneChannelID
+                        or (zoneChannelID == SERVICES_ZONE_CHANNEL_ID and self:IsServicesChannel(info.zoneChannelID, info.name)) then
+                        return id
+                    end
                 end
             end
         end
         return nil
     end
 
-    return self:GetChannelID(_G.TRADE_SERVICES or "Trade (Services)") or self:GetChannelID("Services")
+    return self:GetChannelID(fallbackName)
+end
+
+function LockSmithPro.Utils:GetServicesChannelID()
+    local id = self:GetBuiltInChannelID(SERVICES_ZONE_CHANNEL_ID, _G.TRADE_SERVICES or "Trade (Services)")
+    if not id and not (C_ChatInfo and C_ChatInfo.GetChannelInfoFromIdentifier and GetChannelList) then
+        return self:GetChannelID("Services")
+    end
+    return id
 end
 
 function LockSmithPro.Utils:SendToChannel(message, channelName)
@@ -169,106 +180,56 @@ end
 -- Auto Raid Marker
 -- ================================
 
-local hasSetMarker = false
-local markedPlayers = {}  -- Track which players have been marked
-local customerMarkerIcons = {3, 7, 4, 5, 6, 2, 8}  -- Diamond, Cross, Triangle, Moon, Square, Circle, Skull
-local nextCustomerIconIndex = 1
-
+local customerMarkerIcons = {3, 7, 4, 5, 6, 2, 8}
 local markerFrame = CreateFrame("Frame")
-
--- Set raid marker on player
-local function SetPlayerRaidMarker()
-    -- SetRaidTarget: 1=Star, 2=Circle, 3=Diamond, 4=Triangle, 5=Moon, 6=Square, 7=Cross, 8=Skull
-    if SetRaidTarget and LockSmithProDB and LockSmithProDB.autoMarkSelf then
-        pcall(SetRaidTarget, "player", 1)  -- 1 = Star
-    end
-end
-
--- Get normalized player name
-local function NormalizePlayerName(name)
-    return LockSmithPro.Compat:NameKey(name) or ""
-end
-
--- Set raid marker on a customer
-local function SetCustomerRaidMarker(unitID, playerName)
-    if not SetRaidTarget then return end
-    if not LockSmithProDB or not LockSmithProDB.autoMarkCustomers then return end
-
-    local normalized = NormalizePlayerName(playerName)
-    if normalized == "" then return end
-
-    -- Don't mark if already marked
-    if markedPlayers[normalized] then return end
-
-    -- Get the next available icon
-    local iconIndex = customerMarkerIcons[nextCustomerIconIndex]
-    if not iconIndex then return end  -- All icons used
-
-    -- Set the marker
-    if not pcall(SetRaidTarget, unitID, iconIndex) then return end
-    markedPlayers[normalized] = iconIndex
-
-    -- Move to next icon for next customer
-    nextCustomerIconIndex = nextCustomerIconIndex + 1
-end
-
--- Mark all current party/raid members
-local function MarkAllCustomers()
-    if not LockSmithProDB or not LockSmithProDB.autoMarkCustomers then return end
-
-    local playerName = LockSmithPro.Compat:UnitAddress("player")
-    local playerNormalized = NormalizePlayerName(playerName)
-
-    -- Check if in raid
-    local inRaid = UnitInRaid("player")
-    if inRaid then
-        local count = GetNumGroupMembers and GetNumGroupMembers() or (GetNumRaidMembers and GetNumRaidMembers() or 0)
-        for i = 1, count do
-            local member = LockSmithPro.Compat:UnitAddress("raid" .. i)
-            if member then
-                local normalized = NormalizePlayerName(member)
-                if normalized ~= playerNormalized and normalized ~= "" then
-                    SetCustomerRaidMarker("raid" .. i, member)
-                end
-            end
-        end
-    else
-        local count = GetNumSubgroupMembers and GetNumSubgroupMembers() or (GetNumPartyMembers and GetNumPartyMembers() or 0)
-        for i = 1, count do
-            local member = LockSmithPro.Compat:UnitAddress("party" .. i)
-            if member then
-                local normalized = NormalizePlayerName(member)
-                if normalized ~= playerNormalized and normalized ~= "" then
-                    SetCustomerRaidMarker("party" .. i, member)
-                end
-            end
-        end
-    end
-end
-
--- Check if we should set the marker
-local function CheckAndSetMarker()
-    if not LockSmithPro.Compat:CanAutomate() or (InCombatLockdown and InCombatLockdown()) then return end
-    if not UnitIsGroupLeader or not UnitIsGroupLeader("player") then return end
-    if not hasSetMarker then
-        SetPlayerRaidMarker()
-        hasSetMarker = true
-    end
-    MarkAllCustomers()
-end
-
--- Reset marker flag when leaving group
-markerFrame:RegisterEvent("GROUP_LEFT")
 markerFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
 
-markerFrame:SetScript("OnEvent", function(self, event)
-    if event == "GROUP_LEFT" then
-        hasSetMarker = false
-        markedPlayers = {}
-        nextCustomerIconIndex = 1
-    elseif event == "GROUP_ROSTER_UPDATE" then
-        if LockSmithPro:IsRunning() then
-            CheckAndSetMarker()
+local function SetMarker(unit, icon)
+    local ok, result = pcall(SetRaidTarget, unit, icon)
+    return ok and result ~= false
+end
+
+markerFrame:SetScript("OnEvent", function()
+    local settings = LockSmithProDB
+    if not settings or not LockSmithPro:IsRunning() then return end
+    if not settings.autoMarkSelf and not settings.autoMarkCustomers then return end
+    if not SetRaidTarget or not GetRaidTargetIndex then return end
+    if not LockSmithPro.Compat:CanAutomate() or (InCombatLockdown and InCombatLockdown()) then return end
+    if not UnitIsGroupLeader or not UnitIsGroupLeader("player") then return end
+
+    local compat = LockSmithPro.Compat
+    local playerKey = compat:NameKey(compat:UnitAddress("player"))
+    local playerIcon = GetRaidTargetIndex("player")
+    if not compat:IsReadable(playerIcon) then return end
+    local occupied, unmarked = {}, {}
+    if compat:IsNumber(playerIcon) and playerIcon > 0 then occupied[playerIcon] = true end
+
+    local raid = IsInRaid and IsInRaid()
+    local count = raid and GetNumGroupMembers() or GetNumSubgroupMembers()
+    for i = 1, count do
+        local unit = (raid and "raid" or "party") .. i
+        local key = compat:NameKey(compat:UnitAddress(unit))
+        if key and key ~= playerKey then
+            local icon = GetRaidTargetIndex(unit)
+            if not compat:IsReadable(icon) then return end
+            if compat:IsNumber(icon) and icon > 0 then
+                occupied[icon] = true
+            else
+                unmarked[#unmarked + 1] = unit
+            end
         end
+    end
+
+    if settings.autoMarkSelf and not occupied[1] then
+        if SetMarker("player", 1) and compat:IsNumber(playerIcon) and playerIcon > 0 then occupied[playerIcon] = nil end
+    end
+    if not settings.autoMarkCustomers then return end
+
+    local nextIcon = 1
+    for _, unit in ipairs(unmarked) do
+        while occupied[customerMarkerIcons[nextIcon]] do nextIcon = nextIcon + 1 end
+        local icon = customerMarkerIcons[nextIcon]
+        if not icon then break end
+        if SetMarker(unit, icon) then nextIcon = nextIcon + 1 end
     end
 end)

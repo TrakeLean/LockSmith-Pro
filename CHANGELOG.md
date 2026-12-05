@@ -1,5 +1,14 @@
 # LockSmithPro - Changelog
 
+## Version 1.1.4 - Settings and service fixes
+
+- On WoW Forever, a single click places the caret in settings fields. Text selection uses Blizzard's default gray highlight.
+- Keep the ad reminder above Saved ads and add a confirmation before deleting a saved ad. Deleting a preset leaves the current ad in place.
+- Find joined advertisement channels by their game IDs so localized channel names work. The countdown follows the reminder timer, and a successful Yell restarts it.
+- Allow recent trade partners to make another matching request while filtering out follow-up thank-you whispers. Expired invitations no longer block future auto-invites.
+- Recognize supported boxes after unrelated item links and use a known box name when its trade item link is unavailable. Auto-marking reuses freed raid markers and respects existing markers.
+- Refresh the Blizzard AddOns settings panel when opened, preserve deliberately blank messages, and confirm before resetting statistics. Handle incomplete older entries in Session History.
+
 ## Version 1.1.3 - Forever dashboard and service tracking
 
 - Show elapsed session time and gold per hour on the Job Board and in `/ls stats`.

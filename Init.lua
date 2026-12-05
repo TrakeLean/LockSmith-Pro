@@ -5,7 +5,8 @@ LockSmithPro = LockSmithPro or {}
 
 -- Addon metadata
 local addonName = ... or "LockSmithPro"
-local addonVersion = "1.1.3"
+local getMetadata = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+LockSmithPro.version = getMetadata and getMetadata(addonName, "Version") or "1.1.4"
 
 -- Runtime state
 local isRunning = false
@@ -32,7 +33,7 @@ local defaultSettings = {
         yell = false,
     },
     adTimerEnabled = false,
-    adPresets = {},
+    adPresets = {[1] = {}},
     adPresetOrder = {},
     adTimerInterval = 60, -- seconds (default 1 minute)
 
@@ -105,16 +106,7 @@ local function InitializeSavedVariables()
         end
     end
 
-    -- Ensure key strings always have defaults (avoid nil/empty errors)
-    if type(LockSmithProDB.adMessage) ~= "string" or LockSmithProDB.adMessage == "" then
-        LockSmithProDB.adMessage = defaultSettings.adMessage
-    end
-    if type(LockSmithProDB.lowSkillMessage) ~= "string" or LockSmithProDB.lowSkillMessage == "" then
-        LockSmithProDB.lowSkillMessage = defaultSettings.lowSkillMessage
-    end
-    if type(LockSmithProDB.thankYouMessage) ~= "string" or LockSmithProDB.thankYouMessage == "" then
-        LockSmithProDB.thankYouMessage = defaultSettings.thankYouMessage
-    end
+    LockSmithProDB.adTimerInterval = math.max(30, math.min(600, math.floor(LockSmithProDB.adTimerInterval)))
     if LockSmithProDB.thankYouWhisper == nil then
         LockSmithProDB.thankYouWhisper = defaultSettings.thankYouWhisper
     end
@@ -168,11 +160,14 @@ local function InitializeSavedVariables()
         LockSmithProDB.stats.sessionHistory = {}
     end
     local stats = LockSmithProDB.stats
+    for i = #stats.sessionHistory, 1, -1 do
+        if type(stats.sessionHistory[i]) ~= "table" then table.remove(stats.sessionHistory, i) end
+    end
     if type(stats.biggestTip) ~= "number" then stats.biggestTip = 0 end
     if type(stats.bestSessionBoxes) ~= "number" then
         stats.bestSessionBoxes = 0
         for _, session in ipairs(stats.sessionHistory) do
-            stats.bestSessionBoxes = math.max(stats.bestSessionBoxes, session.boxes or 0)
+            stats.bestSessionBoxes = math.max(stats.bestSessionBoxes, tonumber(session.boxes) or 0)
         end
     end
     if type(stats.locations) ~= "table" then stats.locations = {} end
@@ -287,7 +282,7 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         local loadedAddon = ...
         if loadedAddon == addonName then
             InitializeSavedVariables()
-            print("|cff00ff00LockSmithPro|r v" .. addonVersion .. " loaded! Type /LockSmithPro for options")
+            print("|cff00ff00LockSmithPro|r v" .. LockSmithPro.version .. " loaded! Type /LockSmithPro for options")
         end
 
     elseif event == "PLAYER_LOGOUT" then

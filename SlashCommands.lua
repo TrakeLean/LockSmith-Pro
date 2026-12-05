@@ -8,7 +8,7 @@ SLASH_LockSmithPro1 = "/LockSmithPro"
 SLASH_LockSmithPro2 = "/ls"
 
 SlashCmdList["LockSmithPro"] = function(msg)
-    local cmd = string.lower(msg)
+    local cmd = (msg or ""):lower():match("^%s*(.-)%s*$")
 
     if cmd == "start" then
         LockSmithPro:Start()

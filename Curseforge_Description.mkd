@@ -8,6 +8,8 @@ LockSmithPro helps rogues find lockpicking customers, manage requests, and track
 - Use include and exclude phrases to filter requests. Linked boxes are recognized by item ID across client languages. The dashboard shows the required skill for known boxes and your rank when the client exposes it.
 - Invite, whisper, or ignore customers from the job board. Optional **auto-invites** match your configured phrases and respect your filters, group permissions, and client limits.
 
+<p style="text-align: center;"><img src="https://media.forgecdn.net/attachments/2335/854/01-jobs-png.png" alt="WoW Forever Jobs tab with Services and Trade requests, an invite in progress, and live session earnings" width="612" height="510" style="max-width: 100%; height: auto;"></p>
+
 ## Track tips and advertise
 
 - See **session earnings, elapsed time, gold per hour, jobs, boxes, and average tips**. Lifetime totals include supported boxes received or unlocked in trade.
@@ -19,6 +21,8 @@ LockSmithPro helps rogues find lockpicking customers, manage requests, and track
 The redesigned **Jobs** tab shows your customer queue and invite or party status. Open **Watch** with `/ls watch` to keep your active customer, waiting count, and gold per hour in a smaller window.
 
 The **Session** tab shows recent earnings, gold per hour over time, personal records, and location statistics. **Services** has separate switches for monitoring and advertising, and **Settings** lets you save and switch between ad presets. Customer actions preserve both parts of Forever character names.
+
+<p style="text-align: center;"><img src="https://media.forgecdn.net/attachments/2335/855/03-session-history-png.png" alt="WoW Forever Session History tab with a gold-per-hour chart and six completed sessions" width="612" height="486" style="max-width: 100%; height: auto;"></p>
 
 ## Commands
 

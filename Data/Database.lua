@@ -208,10 +208,12 @@ LockSmithPro.BoxDatabase = {
 
 -- Fast lookups by item ID
 LockSmithPro.BoxDatabaseById = {}
+local boxesByName = {}
 for key, data in pairs(LockSmithPro.BoxDatabase) do
     data.key = key
     if data.itemID then
         LockSmithPro.BoxDatabaseById[data.itemID] = key
+        boxesByName[data.name:lower()] = data
     end
 end
 
@@ -279,10 +281,9 @@ function LockSmithPro:IdentifyBoxType(message)
 
     -- ONLY check for item links (works for all languages!)
     -- Item links look like: |cffffffff|Hitem:16882:0:0:0:0:0:0:0|h[Battered Junkbox]|h|r
-    local itemID = tonumber(string.match(message, "|Hitem:(%d+)"))
-    if itemID and self.BoxDatabaseById and self.BoxDatabaseById[itemID] then
-        local key = self.BoxDatabaseById[itemID]
-        return self.BoxDatabase[key]
+    for itemID in message:gmatch("|Hitem:(%d+)") do
+        local key = self.BoxDatabaseById[tonumber(itemID)]
+        if key then return self.BoxDatabase[key] end
     end
 
     -- No item link found - don't try to identify from text
@@ -293,14 +294,14 @@ end
 function LockSmithPro:GetBoxDataFromItemLink(itemLink, itemName)
     if LockSmithPro.Compat:IsString(itemLink) then
         local itemID = tonumber(string.match(itemLink, "item:(%d+)"))
-        if itemID and self.BoxDatabaseById and self.BoxDatabaseById[itemID] then
+        if itemID then
             local key = self.BoxDatabaseById[itemID]
-            return self.BoxDatabase[key]
+            return key and self.BoxDatabase[key] or nil
         end
     end
 
     if LockSmithPro.Compat:IsString(itemName) then
-        return self:IdentifyBoxType(itemName)
+        return boxesByName[itemName:lower()]
     end
 
     return nil

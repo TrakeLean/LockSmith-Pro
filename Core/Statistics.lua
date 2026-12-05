@@ -82,13 +82,12 @@ end
 
 local function GetTradeTargetBoxData(slot)
     local itemLink = GetTradeTargetItemLink(slot)
-    if not LockSmithPro.Compat:IsString(itemLink) then
-        return nil, nil
-    end
-
-    local itemName = GetTradeTargetItemInfo(slot)
-    local boxData = LockSmithPro.GetBoxDataFromItemLink and LockSmithPro:GetBoxDataFromItemLink(itemLink, itemName)
-    return boxData, itemLink
+    local itemName, _, count = GetTradeTargetItemInfo(slot)
+    local compat = LockSmithPro.Compat
+    local link = compat:IsString(itemLink) and itemLink ~= "" and itemLink or nil
+    local name = compat:IsString(itemName) and itemName ~= "" and itemName or nil
+    return LockSmithPro:GetBoxDataFromItemLink(link, name), link or name,
+        compat:IsNumber(count) and count > 0 and count or 1
 end
 
 local function TrimString(value)
@@ -157,16 +156,11 @@ local function CountTradeBoxes()
     -- Check target's trade slots 1-6 ONLY (items being traded to us)
     -- Slot 7 ("Will Not Be Traded") is tracked separately via Pick Lock spell casts
     for slot = 1, 6 do
-        local itemLink = GetTradeTargetItemLink(slot)
-        if LockSmithPro.Compat:IsString(itemLink) then
-            local itemName, _, itemCount = GetTradeTargetItemInfo(slot)
-            local boxData = LockSmithPro.GetBoxDataFromItemLink and LockSmithPro:GetBoxDataFromItemLink(itemLink, itemName)
-            if boxData then
-                local count = LockSmithPro.Compat:IsNumber(itemCount) and itemCount or 1
-                total = total + count
-                local key = boxData.key or boxData.name
-                counts[key] = (counts[key] or 0) + count
-            end
+        local boxData, _, count = GetTradeTargetBoxData(slot)
+        if boxData then
+            total = total + count
+            local key = boxData.key
+            counts[key] = (counts[key] or 0) + count
         end
     end
 

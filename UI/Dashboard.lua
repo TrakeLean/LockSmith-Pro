@@ -386,7 +386,6 @@ local jobList = {} -- Active job requests
 local jobFrames = {} -- UI frames for each job
 local jobScrollFrame = nil
 local jobContentFrame = nil
-local lastAdSendTime
 local selectedJob
 local selectedCustomer
 local pinnedJob
@@ -984,23 +983,13 @@ function LockSmithPro.Dashboard:UpdateAdButton()
     local sendAdBtn = tabs.jobboard.content.sendAdBtn
     if not sendAdBtn then return end
 
-    local now = GetTime()
-    local interval = LockSmithProDB.adTimerInterval or 60
-    local timeSinceLastAd = lastAdSendTime and now - lastAdSendTime or interval
-    local timeRemaining = math.max(0, interval - timeSinceLastAd)
+    local timeRemaining = LockSmithPro.Advertisement:GetReminderSeconds()
 
     if timeRemaining > 0 then
-        local seconds = math.ceil(timeRemaining)
-        sendAdBtn:SetText("Send Ad (" .. seconds .. "s)")
+        sendAdBtn:SetText("Send Ad (" .. timeRemaining .. "s)")
     else
         sendAdBtn:SetText("Send Ad")
     end
-end
-
--- Track ad send
-function LockSmithPro.Dashboard:OnAdSent()
-    lastAdSendTime = GetTime()
-    LockSmithPro.Dashboard:UpdateAdButton()
 end
 
 -- Update status bar
@@ -1375,7 +1364,7 @@ end
 -- Stats Tab
 -- ================================
 
-local function ConfirmStatsReset()
+function LockSmithPro.Dashboard.ConfirmStatsReset()
     StaticPopupDialogs["LockSmithPro_RESET_STATS"] = {
         text = "Reset session and lifetime statistics? This cannot be undone.",
         button1 = "Reset Stats",
@@ -1384,6 +1373,7 @@ local function ConfirmStatsReset()
             LockSmithPro.Statistics:ResetStats()
             LockSmithPro.Dashboard:UpdateJobBoardStatus()
             if not forever or currentTab ~= "stats" then LockSmithPro.Dashboard:UpdateStatsTab() end
+            LockSmithPro.UI:RefreshVisibleSettingsStats()
             print("|cff00ff00LockSmithPro:|r Statistics reset!")
         end,
         timeout = 0,
@@ -1433,7 +1423,13 @@ local function CreateLedgerMetrics(panel, metrics)
 end
 
 local function HistoryRate(session)
-    return session.elapsed > 0 and math.floor(session.gold * 3600 / session.elapsed) or 0
+    local elapsed = tonumber(session.elapsed) or 0
+    return elapsed > 0 and math.floor((tonumber(session.gold) or 0) * 3600 / elapsed) or 0
+end
+
+local function HistoryDate(format, session, fallback)
+    local endedAt = tonumber(session.endedAt)
+    return endedAt and date(format, endedAt) or (fallback or "Unknown")
 end
 
 local function LayoutHistoryBars(chart)
@@ -1464,7 +1460,7 @@ local function UpdateSessionHistory(content)
         if session then
             bar.session = session
             bar.fill:SetHeight(math.max(2, 53 * HistoryRate(session) / peak))
-            bar.label:SetText(date("%d", session.endedAt))
+            bar.label:SetText(HistoryDate("%d", session, "—"))
             bar:Show()
         else
             bar:Hide()
@@ -1479,9 +1475,9 @@ local function UpdateSessionHistory(content)
         local session = history[i]
         row.session = session
         if session then
-            row.when:SetText(date("%d %b  %H:%M", session.endedAt))
-            row.elapsed:SetText(LockSmithPro.Statistics:GetSessionTimeText(session.elapsed))
-            row.gold:SetText(CoinText(session.gold))
+            row.when:SetText(HistoryDate("%d %b  %H:%M", session))
+            row.elapsed:SetText(LockSmithPro.Statistics:GetSessionTimeText(tonumber(session.elapsed) or 0))
+            row.gold:SetText(CoinText(tonumber(session.gold) or 0))
             row.rate:SetText(CoinText(HistoryRate(session)))
             row:Show()
         else
@@ -1522,7 +1518,7 @@ local function CreateHistoryPage(content)
         bar:SetScript("OnEnter", function(self)
             local session = self.session
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(date("%d %b %Y", session.endedAt))
+            GameTooltip:SetText(HistoryDate("%d %b %Y", session))
             GameTooltip:AddLine("Gold / hour  " .. CoinText(HistoryRate(session)))
             GameTooltip:Show()
         end)
@@ -1559,10 +1555,10 @@ local function CreateHistoryPage(content)
             local session = self.session
             if not session then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(date("%d %b %Y, %H:%M", session.endedAt))
-            GameTooltip:AddLine("Tips  " .. CoinText(session.gold))
+            GameTooltip:SetText(HistoryDate("%d %b %Y, %H:%M", session))
+            GameTooltip:AddLine("Tips  " .. CoinText(tonumber(session.gold) or 0))
             GameTooltip:AddLine("Gold / hour  " .. CoinText(HistoryRate(session)))
-            GameTooltip:AddLine(session.jobs .. " jobs  ·  " .. session.boxes .. " boxes")
+            GameTooltip:AddLine((tonumber(session.jobs) or 0) .. " jobs  ·  " .. (tonumber(session.boxes) or 0) .. " boxes")
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1702,7 +1698,7 @@ local function InitializeForeverSession(content)
     skill:SetPoint("TOPRIGHT", boxes, "TOPRIGHT", -76, -11)
     skill:SetText("Skill")
 
-    content.resetStatsBtn = MakePanelButton(content, "Reset Stats", 98, ConfirmStatsReset)
+    content.resetStatsBtn = MakePanelButton(content, "Reset Stats", 98, LockSmithPro.Dashboard.ConfirmStatsReset)
     content.resetStatsBtn:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -7, 5)
     local overview, history
     local function ShowHistory(show)
@@ -1799,7 +1795,7 @@ function LockSmithPro.Dashboard:InitializeStats(content)
     resetBtn:SetSize(150, 30)
     resetBtn:SetPoint("BOTTOM", content, "BOTTOM", 0, 10)
     resetBtn:SetText("Reset Stats")
-    resetBtn:SetScript("OnClick", ConfirmStatsReset)
+    resetBtn:SetScript("OnClick", LockSmithPro.Dashboard.ConfirmStatsReset)
 
     -- Initial update
     LockSmithPro.Dashboard:UpdateStatsTab()
@@ -2160,20 +2156,14 @@ local function CreateMultiLineEditBox(parent, name, y, maxHeight, text, onTextCh
 
     local editBox = CreateFrame("EditBox", name, frame)
     editBox:SetMultiLine(true)
+    editBox:SetAutoFocus(false)
+    editBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    editBox:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
+    frame:SetScrollChild(editBox)
     editBox:SetFontObject(ChatFontNormal)
+    editBox:SetJustifyH("LEFT")
     editBox:SetJustifyV("TOP")
     editBox:SetTextInsets(5, 5, 3, 3)
-    editBox:SetAutoFocus(false)
-    editBox:SetText(text or "")
-    editBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-
-    -- Clear focus when clicking outside the editBox
-    editBox:SetScript("OnEditFocusLost", function(self)
-        self:HighlightText(0, 0) -- Clear text selection
-    end)
-
-    frame:SetScrollChild(editBox)
-    if editBox:GetHeight() < minHeight then editBox:SetHeight(minHeight) end
 
     local measurement = frame:CreateFontString(nil, "ARTWORK")
     measurement:SetFontObject(ChatFontNormal)
@@ -2181,15 +2171,6 @@ local function CreateMultiLineEditBox(parent, name, y, maxHeight, text, onTextCh
     measurement:SetNonSpaceWrap(true)
     measurement:Hide()
 
-    -- Update editBox width when frame width changes
-    local function UpdateEditBoxWidth()
-        local frameWidth = frame:GetWidth()
-        if frameWidth > 0 then
-            editBox:SetWidth(math.max(1, frameWidth - 20))
-        end
-    end
-
-    -- Background texture
     local bg = frame:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints(frame)
     bg:SetColorTexture(0, 0, 0, 0.5)
@@ -2199,11 +2180,12 @@ local function CreateMultiLineEditBox(parent, name, y, maxHeight, text, onTextCh
         measurement:SetWidth(math.max(1, editBox:GetWidth() - 10))
         measurement:SetText(editBox:GetText())
         local textHeight = math.max(minHeight, measurement:GetStringHeight() + 6)
-        if editBox:GetHeight() ~= textHeight then editBox:SetHeight(textHeight) end
         local scrollbar = _G[frame:GetName() .. "ScrollBar"]
 
         -- Calculate appropriate height (clamp between min and max)
         local targetHeight = math.max(minHeight, math.min(textHeight + 10, maxHeight))
+        -- The native EditBox owns clicks and drags throughout the visible field.
+        editBox:SetHeight(math.max(textHeight, targetHeight))
         frame:SetHeight(targetHeight)
         frame:UpdateScrollChildRect()
 
@@ -2221,15 +2203,17 @@ local function CreateMultiLineEditBox(parent, name, y, maxHeight, text, onTextCh
         end
     end
 
-    frame:SetScript("OnSizeChanged", function()
-        local width = editBox:GetWidth()
-        UpdateEditBoxWidth()
-        if width ~= editBox:GetWidth() then UpdateHeight() end
-    end)
-    UpdateEditBoxWidth()
+    local function UpdateLayout()
+        editBox:SetWidth(math.max(1, parent:GetWidth() - 20))
+        UpdateHeight()
+    end
+    parent:HookScript("OnSizeChanged", UpdateLayout)
+    UpdateLayout()
+    editBox:SetText(text or "")
+    UpdateHeight()
 
     -- Update height when text changes
-    editBox:SetScript("OnTextChanged", function(self)
+    editBox:HookScript("OnTextChanged", function(self)
         if onTextChanged then
             onTextChanged(self)
         end
@@ -2237,7 +2221,6 @@ local function CreateMultiLineEditBox(parent, name, y, maxHeight, text, onTextCh
     end)
 
     editBox:SetScript("OnCursorChanged", function(_, _, y, _, height)
-        UpdateHeight()
         if not y or not height then return end
         local scroll = frame:GetVerticalScroll()
         local top = -y
@@ -2245,18 +2228,16 @@ local function CreateMultiLineEditBox(parent, name, y, maxHeight, text, onTextCh
         local offset = math.min(top, math.max(scroll, bottom))
         frame:SetVerticalScroll(math.max(0, math.min(offset, frame:GetVerticalScrollRange())))
     end)
+    LockSmithPro.UI:AddEditBoxFocusOutline(editBox, frame)
 
-    -- Initial height update
-    frame:SetScript("OnShow", function()
-        UpdateHeight()
-    end)
+    frame:SetScript("OnShow", UpdateLayout)
 
     -- Use OnUpdate for initial setup (runs once after frame is shown)
     local hasInitialized = false
     frame:SetScript("OnUpdate", function(self)
         if not hasInitialized then
             hasInitialized = true
-            UpdateHeight()
+            UpdateLayout()
             self:SetScript("OnUpdate", nil) -- Remove OnUpdate after first run
         end
     end)
@@ -2303,10 +2284,13 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
             end
             activeSection = section
             HighlightSection(section, true)
-            scrollFrame:SetScrollChild(section.body)
-            section.body:SetWidth(math.max(1, scrollFrame:GetWidth()))
+            if section.scrolls then
+                scrollFrame:SetScrollChild(section.body)
+                section.body:SetWidth(math.max(1, scrollFrame:GetWidth()))
+            end
+            scrollFrame:SetShown(section.scrolls)
             section.body:Show()
-            scrollFrame:SetVerticalScroll(0)
+            if section.scrolls then scrollFrame:SetVerticalScroll(0) end
         end
         for _, refresh in ipairs(section.refresh) do refresh() end
     end
@@ -2314,7 +2298,9 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
     -- Function to update scrollChild width based on available space
     local function UpdateScrollChildWidth()
         if forever then
-            if activeSection then activeSection.body:SetWidth(math.max(1, scrollFrame:GetWidth())) end
+            if activeSection and activeSection.scrolls then
+                activeSection.body:SetWidth(math.max(1, scrollFrame:GetWidth()))
+            end
         else
             scrollChild:SetWidth(math.max(300, scrollFrame:GetWidth() - 20))
         end
@@ -2330,10 +2316,10 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
         UpdateScrollChildWidth()
     end
 
-    local function BeginSection(label, width)
+    local function BeginSection(label, width, fixed)
         if not forever then return end
         if scrollChild then scrollChild:SetHeight(-yOffset + 9) end
-        local section = {refresh = {}}
+        local section = {refresh = {}, scrolls = not fixed}
         local previous = sections[#sections]
         section.button = CreateFrame("Button", nil, content)
         section.button:SetSize(width, 25)
@@ -2355,8 +2341,13 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
         else
             section.button:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -6)
         end
-        scrollChild = CreateFrame("Frame", nil, scrollFrame, "InsetFrameTemplate")
-        scrollChild:SetWidth(math.max(1, scrollFrame:GetWidth()))
+        scrollChild = CreateFrame("Frame", nil, fixed and content or scrollFrame, "InsetFrameTemplate")
+        if fixed then
+            scrollChild:SetPoint("TOPLEFT", scrollFrame, "TOPLEFT")
+            scrollChild:SetPoint("TOPRIGHT", scrollFrame, "TOPRIGHT")
+        else
+            scrollChild:SetWidth(math.max(1, scrollFrame:GetWidth()))
+        end
         scrollChild:Hide()
         section.body = scrollChild
         sections[#sections + 1] = section
@@ -2411,19 +2402,36 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
         return checkbox
     end
 
-    local function CreateField(name, key, maxHeight, onChanged)
-        local box = CreateMultiLineEditBox(scrollChild, name, yOffset, maxHeight, LockSmithProDB[key],
-            function(self)
-                LockSmithProDB[key] = self:GetText()
-                if onChanged then onChanged() end
-            end, scrollFrame)
+    local function CreateField(name, key, onChanged)
+        local height = forever and 24 or 60
+        local function SaveText(self)
+            LockSmithProDB[key] = self:GetText()
+            if onChanged then onChanged() end
+        end
+
+        local box
+        if forever then
+            box = CreateFrame("EditBox", name, scrollChild, "InputBoxTemplate")
+            box:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 15, yOffset)
+            box:SetPoint("TOPRIGHT", scrollChild, "TOPRIGHT", -10, yOffset)
+            box:SetHeight(height)
+            box:SetAutoFocus(false)
+            box:SetAltArrowKeyMode(false)
+            box:SetText(LockSmithProDB[key] or "")
+            box:HookScript("OnTextChanged", function(self, userInput)
+                if userInput then SaveText(self) end
+            end)
+            LockSmithPro.UI:AddEditBoxFocusOutline(box)
+        else
+            box = CreateMultiLineEditBox(scrollChild, name, yOffset, height, LockSmithProDB[key], SaveText, scrollFrame)
+        end
         if buildingSection then
             table.insert(buildingSection.refresh, function()
                 local saved = LockSmithProDB[key] or ""
                 if box:GetText() ~= saved then box:SetText(saved) end
             end)
         end
-        yOffset = yOffset - maxHeight - 10
+        yOffset = yOffset - height - 10
         return box
     end
 
@@ -2446,7 +2454,7 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
         yOffset = yOffset - 10
     end
 
-    BeginSection("Requests", 72)
+    BeginSection("Requests", 72, true)
     CreateHeader(forever and "Monitor chat from" or "Channel Monitoring")
     if forever then
         CreateCheckbox("Services", "monitorServices", nil, nil, "TOPLEFT", 10, true)
@@ -2470,9 +2478,9 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
     CreateHeader("Job Board Filters")
 
     Label("Match any of these phrases (comma-separated)", "GameFontNormalSmall", 22)
-    CreateField("LockSmithProIncludeBox", "includeKeywords", 60)
+    CreateField("LockSmithProIncludeBox", "includeKeywords")
     Label("Ignore requests with any of these phrases (comma-separated)", "GameFontNormalSmall", 27)
-    CreateField("LockSmithProExcludeBox", "excludeKeywords", 60)
+    CreateField("LockSmithProExcludeBox", "excludeKeywords")
     yOffset = yOffset - 10
 
     -- Advertisement Settings
@@ -2496,14 +2504,71 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
         end
         if refreshActiveAd then refreshActiveAd() end
     end
-    local adMsgBox = CreateField("LockSmithProAdMsgBox", "adMessage", 60, UpdateAdPreview)
-    local adReminder, refreshPresets
+    local adMsgBox = CreateField("LockSmithProAdMsgBox", "adMessage", UpdateAdPreview)
 
     local function RestoreDefault()
         local default = LockSmithPro.DefaultSettings.adMessage
         LockSmithProDB.adMessage = default
         adMsgBox:SetText(default)
         UpdateAdPreview()
+    end
+
+    local function CreateAdReminder()
+        local checkbox = CreateCheckbox(forever and "Ad reminder" or "Enable Auto-Advertisement Timer",
+            "adTimerEnabled", nil, nil, nil, nil, forever)
+        checkbox:SetScript("OnClick", function(self)
+            LockSmithProDB.adTimerEnabled = self:GetChecked()
+            if LockSmithProDB.adTimerEnabled and LockSmithPro:IsRunning() then
+                LockSmithPro.Advertisement:StartAdTimer()
+            else
+                LockSmithPro.Advertisement:StopAdTimer()
+            end
+        end)
+
+        local timerContainer = CreateFrame("Frame", nil, scrollChild)
+        local timerValue = timerContainer:CreateFontString(nil, "OVERLAY", forever and "GameFontHighlight" or "GameFontNormalLarge")
+        if forever then
+            local checkboxLabel = _G[checkbox:GetName() .. "Text"]
+            timerContainer:SetPoint("LEFT", checkboxLabel, "RIGHT", 14, 0)
+            timerContainer:SetSize(90, 24)
+            timerValue:SetPoint("CENTER")
+            timerValue:SetWidth(34)
+            timerValue:SetJustifyH("CENTER")
+            yOffset = yOffset - 31
+        else
+            timerContainer:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 14, yOffset - 10)
+            timerContainer:SetSize(300, 30)
+            local label = timerContainer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            label:SetPoint("LEFT")
+            label:SetText("Timer Interval:")
+            timerValue:SetPoint("RIGHT", timerContainer, "RIGHT", -46, 0)
+            yOffset = yOffset - 50
+        end
+
+        local function RefreshTimerValue()
+            local value = (LockSmithProDB.adTimerInterval or 60) .. "s"
+            timerValue:SetText(forever and value or ("|cff00ff00" .. value .. "|r"))
+        end
+        RefreshTimerValue()
+        if buildingSection then table.insert(buildingSection.refresh, RefreshTimerValue) end
+
+        local function AddIntervalButton(text, delta, side, opposite, offset)
+            local button = CreateFrame("Button", nil, timerContainer, forever and "UIPanelButtonTemplate" or "GameMenuButtonTemplate")
+            button:SetSize(forever and 22 or 30, forever and 20 or 25)
+            button:SetPoint(side, timerValue, opposite, offset, 0)
+            button:SetText(text)
+            button:SetScript("OnClick", function()
+                local current = LockSmithProDB.adTimerInterval or 60
+                LockSmithProDB.adTimerInterval = math.max(30, math.min(600, current + delta))
+                RefreshTimerValue()
+                if LockSmithProDB.adTimerEnabled and LockSmithPro:IsRunning() then
+                    LockSmithPro.Advertisement:RestartTimer()
+                end
+            end)
+        end
+        local gap = forever and 4 or 10
+        AddIntervalButton("-", -10, "RIGHT", "LEFT", -gap)
+        AddIntervalButton("+", 10, "LEFT", "RIGHT", gap)
     end
 
     if forever then
@@ -2527,15 +2592,14 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
         yOffset = yOffset - 57
         table.insert(adSection.refresh, UpdateAdPreview)
 
+        CreateAdReminder()
         CreateHeader("Saved ads")
         local rows = {}
+        local refreshPresets
         local listTop = -yOffset
         local list = CreateFrame("Frame", nil, scrollChild)
         list:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 10, yOffset)
         list:SetPoint("TOPRIGHT", scrollChild, "TOPRIGHT", -10, yOffset)
-        adReminder = CreateFrame("Frame", nil, scrollChild)
-        adReminder:SetPoint("TOPLEFT", list, "BOTTOMLEFT", -10, -8)
-        adReminder:SetPoint("TOPRIGHT", list, "BOTTOMRIGHT", 10, -8)
         local rowSpacing = 29
 
         local function Reveal(top, bottom)
@@ -2556,6 +2620,28 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
                 row.marker:SetShown(active)
             end
         end
+
+        local deleteDialog = "LockSmithPro_DELETE_AD_PRESET"
+        StaticPopupDialogs[deleteDialog] = {
+            text = 'Delete saved ad "%s"?',
+            button1 = "Delete",
+            button2 = "Cancel",
+            OnAccept = function(_, data)
+                if LockSmithProDB.adPresets[data.slot] == data.preset
+                    and LockSmithPro.Advertisement:DeletePreset(data.slot) then
+                    refreshPresets(true)
+                    if adSection.body:IsVisible() then
+                        scrollFrame:UpdateScrollChildRect()
+                        scrollFrame:SetVerticalScroll(math.min(scrollFrame:GetVerticalScroll(), scrollFrame:GetVerticalScrollRange()))
+                    end
+                end
+            end,
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            preferredIndex = 3,
+        }
+
         local function CreatePresetRow(slot)
             local row = CreateFrame("Frame", nil, list)
             row:SetHeight(28)
@@ -2596,15 +2682,29 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
             name:SetPoint("LEFT", row.down, "RIGHT", 8, 0)
             name:SetAutoFocus(false)
             name:SetMaxLetters(24)
+            LockSmithPro.UI:AddEditBoxFocusOutline(name)
             name:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
             name:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
             row.name = name
+            row.delete = MakePanelButton(row, "×", 24, function()
+                local preset = LockSmithProDB.adPresets[slot]
+                if not preset then return end
+                local label = preset.name or ("Preset " .. slot)
+                StaticPopup_Show(deleteDialog, label:gsub("|", "||"), nil, {slot = slot, preset = preset})
+            end)
+            row.delete:SetPoint("RIGHT", row, "RIGHT", -1, 0)
+            row.delete:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:SetText("Delete preset")
+                GameTooltip:Show()
+            end)
+            row.delete:SetScript("OnLeave", function() GameTooltip:Hide() end)
             row.load = MakePanelButton(row, "Load", 55, function()
                 if LockSmithPro.Advertisement:LoadPreset(slot) then
                     SelectSection(adSection)
                 end
             end)
-            row.load:SetPoint("RIGHT", row, "RIGHT", -1, 0)
+            row.load:SetPoint("RIGHT", row.delete, "LEFT", -5, 0)
             row.save = MakePanelButton(row, "Save current", 101, function()
                 LockSmithPro.Advertisement:SavePreset(slot, name:GetText())
                 name:ClearFocus()
@@ -2625,27 +2725,30 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
         add:SetPoint("BOTTOMLEFT", list, "BOTTOMLEFT", 2, 2)
         refreshPresets = function(keepNames)
             local slots = LockSmithPro.Advertisement:GetPresetSlots()
+            for slot, row in pairs(rows) do
+                if not LockSmithProDB.adPresets[slot] then row:Hide() end
+            end
             for i, slot in ipairs(slots) do
                 local existing = rows[slot]
                 local row = existing or CreatePresetRow(slot)
                 local preset = LockSmithProDB.adPresets[slot]
                 row:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -(i - 1) * rowSpacing)
                 row:SetPoint("TOPRIGHT", list, "TOPRIGHT", 0, -(i - 1) * rowSpacing)
-                if not keepNames or not existing then row.name:SetText(preset and preset.name or ("Preset " .. slot)) end
+                if not keepNames or not existing or not existing:IsShown() then row.name:SetText(preset.name or ("Preset " .. slot)) end
                 row.load:SetEnabled(preset ~= nil and preset.message ~= nil)
                 row.up:SetEnabled(i > 1)
                 row.down:SetEnabled(i < #slots)
+                row:Show()
             end
             list:SetHeight(#slots * rowSpacing + 30)
-            adSection.body:SetHeight(listTop + list:GetHeight() + adReminder:GetHeight() + 8)
+            adSection.body:SetHeight(listTop + list:GetHeight() + 9)
             refreshActiveAd()
         end
         table.insert(adSection.refresh, refreshPresets)
         content.presetRows, content.presetPreview, content.presetBudget = rows, preview, budget
         content.addPreset = add
-        scrollChild = adReminder
-        yOffset = -4
-        CreateHeader("Ad reminder")
+        refreshPresets()
+        yOffset = 9 - adSection.body:GetHeight()
     else
         local setDefaultBtn = CreateFrame("Button", nil, scrollChild, "GameMenuButtonTemplate")
         setDefaultBtn:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 10, yOffset)
@@ -2659,71 +2762,7 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
         CreateCheckbox("LFG", nil, "adChannels", "lfg")
         CreateCheckbox("Yell", nil, "adChannels", "yell")
         yOffset = yOffset - 5
-    end
-
-    local timerCheckbox = CreateCheckbox(forever and "Remind me when an ad is ready" or "Enable Auto-Advertisement Timer", "adTimerEnabled")
-    timerCheckbox:SetScript("OnClick", function(self)
-        LockSmithProDB.adTimerEnabled = self:GetChecked()
-        if LockSmithProDB.adTimerEnabled and LockSmithPro:IsRunning() then
-            LockSmithPro.Advertisement:StartAdTimer()
-        else
-            LockSmithPro.Advertisement:StopAdTimer()
-        end
-    end)
-    yOffset = yOffset - 10
-
-    -- Timer interval - show current value and +/- buttons
-    local timerContainer = CreateFrame("Frame", nil, scrollChild)
-    timerContainer:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 14, yOffset)
-    timerContainer:SetSize(forever and 270 or 300, 30)
-
-    local timerLabel = timerContainer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    timerLabel:SetPoint("LEFT", timerContainer, "LEFT", 0, 0)
-    timerLabel:SetText(forever and "Reminder interval" or "Timer Interval:")
-
-    local timerValue = timerContainer:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    timerValue:SetPoint("RIGHT", timerContainer, "RIGHT", -46, 0)
-    local function RefreshTimerValue()
-        local value = (LockSmithProDB.adTimerInterval or 60) .. "s"
-        timerValue:SetText(forever and value or ("|cff00ff00" .. value .. "|r"))
-    end
-    RefreshTimerValue()
-    if buildingSection then table.insert(buildingSection.refresh, RefreshTimerValue) end
-
-    local decreaseBtn = CreateFrame("Button", nil, timerContainer, forever and "UIPanelButtonTemplate" or "GameMenuButtonTemplate")
-    decreaseBtn:SetSize(30, 25)
-    decreaseBtn:SetPoint("RIGHT", timerValue, "LEFT", -10, 0)
-    decreaseBtn:SetText("-")
-    decreaseBtn:SetScript("OnClick", function()
-        local current = LockSmithProDB.adTimerInterval or 60
-        local new = math.max(30, current - 10)
-        LockSmithProDB.adTimerInterval = new
-        RefreshTimerValue()
-        if LockSmithProDB.adTimerEnabled and LockSmithPro:IsRunning() then
-            LockSmithPro.Advertisement:RestartTimer()
-        end
-    end)
-
-    local increaseBtn = CreateFrame("Button", nil, timerContainer, forever and "UIPanelButtonTemplate" or "GameMenuButtonTemplate")
-    increaseBtn:SetSize(30, 25)
-    increaseBtn:SetPoint("LEFT", timerValue, "RIGHT", 10, 0)
-    increaseBtn:SetText("+")
-    increaseBtn:SetScript("OnClick", function()
-        local current = LockSmithProDB.adTimerInterval or 60
-        local new = math.min(600, current + 10)
-        LockSmithProDB.adTimerInterval = new
-        RefreshTimerValue()
-        if LockSmithProDB.adTimerEnabled and LockSmithPro:IsRunning() then
-            LockSmithPro.Advertisement:RestartTimer()
-        end
-    end)
-
-    yOffset = yOffset - 40
-    if adReminder then
-        adReminder:SetHeight(-yOffset + 9)
-        refreshPresets()
-        scrollChild = adSection.body
-        yOffset = 9 - scrollChild:GetHeight()
+        CreateAdReminder()
     end
 
     -- Auto-Response Settings
@@ -2736,13 +2775,13 @@ function LockSmithPro.Dashboard:InitializeSettings(content)
     yOffset = yOffset - 5
 
     Label("Message    ·    %CURRENT% and %REQUIRED%", "GameFontNormalSmall", 22)
-    CreateField("LockSmithProLowSkillBox", "lowSkillMessage", 60)
+    CreateField("LockSmithProLowSkillBox", "lowSkillMessage")
 
     CreateCheckbox("Thank-You Whisper (after tip)", "thankYouWhisper")
     yOffset = yOffset - 5
 
     Label("Message    ·    %TIP% inserts the amount", "GameFontNormalSmall", 22)
-    CreateField("LockSmithProThankYouBox", "thankYouMessage", 60)
+    CreateField("LockSmithProThankYouBox", "thankYouMessage")
     if forever then Label("Use /ls thank to open a pending thank-you in chat.", "GameFontHighlightSmall", 22) end
 
     if forever then

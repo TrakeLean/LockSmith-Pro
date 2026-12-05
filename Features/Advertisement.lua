@@ -5,11 +5,17 @@ LockSmithPro = LockSmithPro or {}
 LockSmithPro.Advertisement = {}
 
 local adTimer = nil
+local adDeadline
 LockSmithPro.Advertisement.adReady = false
 
 -- Spell link constant
 local SPELL_LINK_PICKLOCK = "|cff71d5ff|Hspell:1804|h[Pick Lock]|h|r"
 local adChannelKeys = {"trade", "services", "general", "lfg", "yell"}
+local builtInAdChannels = {
+    {key = "trade", zoneID = 2, name = "Trade"},
+    {key = "general", zoneID = 1, name = "General"},
+    {key = "lfg", zoneID = 26, name = "LookingForGroup"},
+}
 
 local function CopyChannels(channels)
     local copy = {}
@@ -34,7 +40,6 @@ function LockSmithPro.Advertisement:GetPresetSlots()
     for slot in pairs(remaining) do unordered[#unordered + 1] = slot end
     table.sort(unordered)
     for _, slot in ipairs(unordered) do slots[#slots + 1] = slot end
-    if #slots == 0 then slots[1] = 1 end
     return slots
 end
 
@@ -53,11 +58,17 @@ end
 
 function LockSmithPro.Advertisement:AddPreset()
     local slots = self:GetPresetSlots()
-    local highest = 1
+    local highest = 0
     for _, slot in ipairs(slots) do highest = math.max(highest, slot) end
-    local presets = LockSmithProDB.adPresets
-    if not presets[highest] then presets[highest] = {} end
-    presets[highest + 1] = {}
+    LockSmithProDB.adPresets[highest + 1] = {}
+end
+
+function LockSmithPro.Advertisement:DeletePreset(slot)
+    if type(LockSmithProDB.adPresets[slot]) ~= "table" then return false end
+    LockSmithProDB.adPresets[slot] = nil
+    LockSmithProDB.adPresetOrder = self:GetPresetSlots()
+    if LockSmithProDB.activeAdPreset == slot then LockSmithProDB.activeAdPreset = nil end
+    return true
 end
 
 local function MatchesCurrentAd(preset)
@@ -135,10 +146,17 @@ local function ReportSendFailure(reason, message)
     print("|cffff0000LockSmithPro:|r " .. explanation)
 end
 
+local function AdvertisementSent(self)
+    self:ClearAdReady()
+    self:RestartTimer()
+    if LockSmithPro.Dashboard then LockSmithPro.Dashboard:UpdateAdButton() end
+end
+
 function LockSmithPro.Advertisement:SendYellAdvertisement()
     local message = self:ProcessAdMessage(LockSmithProDB.adMessage)
     local sent, reason = LockSmithPro.Compat:SendChat(message, "YELL", nil, true)
     if sent then
+        AdvertisementSent(self)
         print("|cff00ff00LockSmithPro:|r Advertisement submitted to Yell")
     else
         ReportSendFailure(reason, message)
@@ -162,10 +180,9 @@ function LockSmithPro.Advertisement:SendAdvertisement()
         local sent, why = LockSmithPro.Compat:SendChat(message, channel, target, true)
         if sent then sentCount = sentCount + 1 else failureReason = why end
     end
-    local channelNames = {trade = "Trade", general = "General", lfg = "LookingForGroup"}
-    for key, name in pairs(channelNames) do
-        if LockSmithProDB.adChannels[key] then
-            local id = LockSmithPro.Utils:GetChannelID(name)
+    for _, channel in ipairs(builtInAdChannels) do
+        if LockSmithProDB.adChannels[channel.key] then
+            local id = LockSmithPro.Utils:GetBuiltInChannelID(channel.zoneID, channel.name)
             if id then Send("CHANNEL", id) end
         end
     end
@@ -178,17 +195,7 @@ function LockSmithPro.Advertisement:SendAdvertisement()
     if sentCount > 0 then
         print("|cff00ff00LockSmithPro:|r Advertisement submitted to " .. sentCount .. " channel(s)")
 
-        -- Notify dashboard only on successful sends
-        if LockSmithPro.Dashboard then
-            LockSmithPro.Dashboard:OnAdSent()
-        end
-
-        self:ClearAdReady()
-
-        -- Restart timer to sync button cooldown with adReady notification
-        if LockSmithProDB.adTimerEnabled then
-            self:RestartTimer()
-        end
+        AdvertisementSent(self)
     else
         ReportSendFailure(failureReason, message)
     end
@@ -211,6 +218,11 @@ function LockSmithPro.Advertisement:ClearAdReady()
     -- No longer use popup - dashboard handles this
 end
 
+function LockSmithPro.Advertisement:GetReminderSeconds()
+    if self.adReady or not adDeadline then return 0 end
+    return math.max(0, math.ceil(adDeadline - GetTime()))
+end
+
 -- Start advertisement timer
 function LockSmithPro.Advertisement:StartAdTimer()
     self:StopAdTimer() -- Clear any existing timer
@@ -219,9 +231,10 @@ function LockSmithPro.Advertisement:StartAdTimer()
 
     local interval = math.max(30, math.min(600, tonumber(LockSmithProDB.adTimerInterval) or 60))
 
-    -- Create repeating timer
+    adDeadline = GetTime() + interval
     adTimer = LockSmithPro.Utils:ScheduleRepeatingTimer(function()
         if LockSmithPro:IsRunning() and LockSmithProDB.adTimerEnabled then
+            adDeadline = GetTime() + interval
             LockSmithPro.Advertisement:NotifyAdReady()
         end
     end, interval)
@@ -231,6 +244,7 @@ end
 
 -- Stop advertisement timer
 function LockSmithPro.Advertisement:StopAdTimer()
+    adDeadline = nil
     if adTimer then
         LockSmithPro.Utils:CancelTimer(adTimer)
         adTimer = nil

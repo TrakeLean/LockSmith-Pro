@@ -303,7 +303,7 @@ function LockSmithPro.UI:ShowAdReadyPopup()
     activeAdNotification.message:SetText("|cffffffffMessage:|r " .. msg)
 
     activeAdNotification.sendBtn:SetScript("OnClick", function()
-        LockSmithPro.Advertisement:SendAdvertisement()
+        if LockSmithPro.Advertisement:SendAdvertisement() then activeAdNotification:Hide() end
     end)
 
     activeAdNotification.stopBtn:SetScript("OnClick", function()
@@ -314,9 +314,8 @@ function LockSmithPro.UI:ShowAdReadyPopup()
     activeAdNotification.dismissBtn:SetScript("OnClick", function()
         if LockSmithPro.Advertisement and LockSmithPro.Advertisement.ClearAdReady then
             LockSmithPro.Advertisement:ClearAdReady()
-        else
-            activeAdNotification:Hide()
         end
+        activeAdNotification:Hide()
     end)
 
     PlayNotificationSound()

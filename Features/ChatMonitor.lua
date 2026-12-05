@@ -6,18 +6,13 @@ LockSmithPro.ChatMonitor = {}
 
 local sessionIgnoreList = {}
 local pendingInvites = {}
-local ignoreCount, declineCount = 0, 0
-local declinedInvites = {}  -- Track people who declined invites this session
+local ignoreCount = 0
 local recentTradePartners = {}  -- Cache of last 5 people we traded with
 local MAX_RECENT_TRADES = 5
 
 local seenRequests = {}
 local function NormalizeSenderName(name)
     return LockSmithPro.Compat:NameKey(name) or ""
-end
-local function CanInvite(sender)
-    local normalized = NormalizeSenderName(sender)
-    return normalized ~= "" and not declinedInvites[normalized]
 end
 local function IsGroupMember(name)
     return LockSmithPro.Compat:IsGroupMember(name)
@@ -80,8 +75,7 @@ end
 
 function LockSmithPro.ChatMonitor:ClearSessionIgnore()
     sessionIgnoreList = {}
-    ignoreCount, declineCount = 0, 0
-    declinedInvites = {}
+    ignoreCount = 0
     seenRequests = {}
     recentTradePartners = {}
     pendingInvites = {}
@@ -95,6 +89,7 @@ end
 -- Track a completed trade partner (called from Statistics module)
 function LockSmithPro.ChatMonitor:TrackTradePartner(partnerName)
     AddToRecentTradePartners(partnerName)
+    seenRequests[NormalizeSenderName(partnerName)] = nil
 end
 
 -- Process lockpick request from chat
@@ -113,9 +108,6 @@ function LockSmithPro.ChatMonitor:ProcessLockpickRequest(message, sender, channe
 
     -- Check if sender is ignored for this session
     if self:IsSessionIgnored(sender) then return end
-
-    -- Check if sender was a recent trade partner (skip popup if they just traded with us)
-    if WasRecentTradePartner(sender) then return end
 
     -- Apply custom include/exclude filters
     local lowerMsg = string.lower(message)
@@ -165,6 +157,7 @@ function LockSmithPro.ChatMonitor:ProcessLockpickRequest(message, sender, channe
     end
 
     if not phraseMatched and not allowNonKeyword then return end
+    if not phraseMatched and WasRecentTradePartner(sender) then return end
     if not LockSmithPro.Compat:Remember(seenRequests, NormalizeSenderName(sender), 10) then return end
 
     -- Try to identify the box type
@@ -193,8 +186,8 @@ function LockSmithPro.ChatMonitor:ProcessLockpickRequest(message, sender, channe
             -- Fallback to popup if dashboard not available
             LockSmithPro.UI:ShowNotificationPopup(sender, boxData, channelName, requiredSkill, message)
         end
-        if CanInvite(sender) and ((phraseMatched and LockSmithProDB.autoInviteOnMatch)
-            or (channelName == "WHISPER" and LockSmithProDB.autoInviteWhisper)) then
+        if (phraseMatched and LockSmithProDB.autoInviteOnMatch)
+            or (channelName == "WHISPER" and LockSmithProDB.autoInviteWhisper) then
             LockSmithPro.Utils:InvitePlayer(sender, true)
         end
     end
@@ -227,9 +220,6 @@ local function OnChatMessage(event, ...)
         if type(message) ~= "string" then return end
         if LockSmithPro.ChatMonitor:IsSelfSender(sender) then return end
 
-        -- Skip if they were a recent trade partner (they're just saying "ty")
-        if WasRecentTradePartner(sender) then return end
-
         if not LockSmithProDB.monitorWhisper then return end
         local allowNonKeyword = LockSmithProDB.popupOnAnyWhisper or LockSmithProDB.autoInviteWhisper
 
@@ -240,9 +230,6 @@ local function OnChatMessage(event, ...)
         if type(message) ~= "string" then return end
         if LockSmithPro.ChatMonitor:IsSelfSender(sender) then return end
         if not LockSmithProDB.monitorSay then return end
-
-        -- Skip if they were a recent trade partner
-        if WasRecentTradePartner(sender) then return end
 
         LockSmithPro.ChatMonitor:ProcessLockpickRequest(message, sender, "SAY", nil, false)
     end
@@ -273,7 +260,7 @@ function LockSmithPro.ChatMonitor:RegisterEvents()
         if event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_WHISPER" or event == "CHAT_MSG_SAY" then
             OnChatMessage(event, ...)
         elseif event == "GROUP_ROSTER_UPDATE" then
-            -- Check all pending invites to see if they joined or declined
+            -- An expired invitation does not indicate whether the customer declined.
             for normalized, inviteTime in pairs(pendingInvites) do
                 local isInGroup = IsGroupMember(normalized)
                 if isInGroup then
@@ -285,11 +272,6 @@ function LockSmithPro.ChatMonitor:RegisterEvents()
                         LockSmithPro.Dashboard:RemoveJobsBySender(normalized)
                     end
                 elseif GetTime() - inviteTime > 60 then
-                    -- After 60 seconds, assume they declined or ignored it
-                    if declineCount < 2048 and not declinedInvites[normalized] then
-                        declinedInvites[normalized] = true
-                        declineCount = declineCount + 1
-                    end
                     pendingInvites[normalized] = nil
                 end
             end
