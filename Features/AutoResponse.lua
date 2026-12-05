@@ -3,6 +3,7 @@
 
 LockSmithPro = LockSmithPro or {}
 LockSmithPro.AutoResponse = {}
+local pendingThankYou
 
 -- Send low skill whisper
 function LockSmithPro.AutoResponse:SendLowSkillWhisper(target, currentSkill, requiredSkill)
@@ -43,5 +44,38 @@ function LockSmithPro.AutoResponse:SendThankYouWhisper(target, tipAmount)
     message = string.gsub(message, "%%TIP%%", tipText)
 
     if not LockSmithPro:IsRunning() then return false end
-    return LockSmithPro.Utils:SendThrottledWhisper(target, message)
+    if LockSmithPro.Utils:SendThrottledWhisper(target, message) then return true end
+
+    if LockSmithPro.Compat:IsForever() and LockSmithPro.Compat:ValidateChatMessage(message) then
+        pendingThankYou = {
+            target = target,
+            message = message,
+            generation = LockSmithPro:GetSessionGeneration(),
+        }
+        print("|cff00ff00LockSmithPro:|r Thank-you for " .. target .. " is ready. Use /ls thank to open it in chat.")
+    end
+    return false
+end
+
+function LockSmithPro.AutoResponse:DraftThankYou()
+    local draft = pendingThankYou
+    if not draft or not LockSmithProDB.thankYouWhisper
+        or draft.generation ~= LockSmithPro:GetSessionGeneration() then
+        print("|cff00ff00LockSmithPro:|r No pending thank-you whisper for this session.")
+        return
+    end
+
+    if not ChatFrameUtil or not ChatFrameUtil.ChooseBoxForSend or not ChatFrameUtil.ActivateChat
+        or draft.message:find("^%s*/") then
+        print("|cff00ff00LockSmithPro:|r Whisper " .. draft.target .. " manually: " .. draft.message)
+        return
+    end
+
+    local editBox = ChatFrameUtil.ChooseBoxForSend()
+    -- Set the full recipient directly so a Forever surname is never parsed as message text.
+    editBox:SetTellTarget(draft.target)
+    editBox:SetChatType("WHISPER")
+    ChatFrameUtil.ActivateChat(editBox)
+    editBox:SetText(draft.message)
+    pendingThankYou = nil
 end

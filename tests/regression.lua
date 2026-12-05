@@ -26,7 +26,12 @@ function methods:GetObjectType() return "Frame" end
 function methods:GetChildren() end
 function methods:Show() self.shown=true end
 function methods:Hide() self.shown=false end
+function methods:SetShown(v) self.shown=v end
 function methods:IsShown() return self.shown end
+function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
+function methods:SetAlpha(alpha) self.alpha=alpha end
+function methods:GetAlpha() return self.alpha or 1 end
+function methods:SetTextColor(r,g,b) self.textColor={r,g,b} end
 function methods:SetSize(w,h) self.width,self.height=w,h end
 function methods:SetWidth(w) self.width=w end
 function methods:SetHeight(h) self.height=h end
@@ -38,9 +43,12 @@ function methods:SetPoint(...) self.point={...} end
 function methods:GetEffectiveScale() return 1 end
 function methods:SetText(t) self.text=t end
 function methods:GetText() return self.text or "" end
+function methods:SetMultiLine(v) self.multiline=v end
+function methods:IsMultiLine() return self.multiline end
 function methods:GetStringHeight() return 14 end
 function methods:GetStringWidth() return 100 end
-function methods:GetVerticalScroll() return 0 end
+function methods:GetVerticalScroll() return self.verticalScroll or 0 end
+function methods:SetVerticalScroll(v) self.verticalScroll=v end
 function methods:GetVerticalScrollRange() return 100 end
 function methods:SetChecked(v) self.checked=v end
 function methods:GetChecked() return self.checked end
@@ -51,6 +59,10 @@ function CreateFrame(kind,name,parent,template)
     allocations=allocations+1
     local f=object(name); f.parent=parent; frames[#frames+1]=f
     if name then _G[name]=f end
+    if template == "PortraitFrameTemplate" then
+        f.TitleContainer=object()
+        f.CloseButton=object()
+    end
     if template == "ChatConfigCheckButtonTemplate" then _G[name.."Text"]=f:CreateFontString() end
     if template == "OptionsSliderTemplate" then for _,suffix in ipairs({"Text","Low","High"}) do _G[name..suffix]=f:CreateFontString() end end
     return f
@@ -134,9 +146,17 @@ for line in io.lines("LockSmithPro.toc") do
     line = line:gsub("\r$", "")
     if line:match("%.lua$") then assert(loadfile((line:gsub("\\","/"))))("LockSmithPro") end
 end
+if flavor == "forever" then
+    LockSmithProDB = {stats={sessionHistory={{boxes=11},{boxes=25}}}}
+end
 event("ADDON_LOADED","LockSmithPro")
 event("PLAYER_LOGIN")
 local A=LockSmithPro
+if flavor == "forever" then
+    eq(LockSmithProDB.stats.bestSessionBoxes,25,"seed the box record from saved history")
+    eq(next(LockSmithProDB.stats.locations),nil,"older trades have no known location")
+    A.Statistics:ResetStats()
+end
 A:Start(); A.UI:OpenSettingsGUI()
 local initialFrames=allocations
 A.ChatMonitor:RegisterEvents(); eq(allocations,initialFrames,"duplicate registration")
@@ -162,6 +182,26 @@ if flavor=="classic" then
     A.Skills:UpdateCache()
 end
 -- Matching respects channels, exclusions, ignores, skill and global cooldown.
+if flavor == "forever" then
+    A.Dashboard:ClearAllJobs()
+    channel("need lockpick", "Services Buyer", 42)
+    LockSmithProServicesCheck:SetChecked(false)
+    LockSmithProServicesCheck.scripts.OnClick(LockSmithProServicesCheck)
+    channel("need lockpick", "Disabled Services Buyer", 42)
+    channel("need lockpick", "Custom Services Buyer", 0)
+    local serviceJobs = 0
+    for _, frame in ipairs(frames) do
+        if rawget(frame, "job") then
+            eq(frame.job.sender, "Services Buyer")
+            eq(frame.job.channelName, "Services")
+            serviceJobs = serviceJobs + 1
+        end
+    end
+    eq(serviceJobs, 1, "monitor joined Services independently of Trade")
+    LockSmithProDB.monitorServices = true
+    A.Dashboard:ClearAllJobs()
+end
+
 LockSmithProMatchInviteCheck:SetChecked(true)
 LockSmithProMatchInviteCheck.scripts.OnClick(LockSmithProMatchInviteCheck)
 LockSmithProIncludeBox:SetText("sealed parcel, lockpick")
@@ -231,7 +271,14 @@ collectgarbage("collect");assert(collectgarbage("count")-memory<150,"retained me
 -- Rebound click handlers address the current job, not a previous card occupant.
 local firstCard
 for _,f in ipairs(frames) do if rawget(f,"job") and f.index==1 then firstCard=f end end
-assert(firstCard);advance(31);firstCard.inviteBtn.scripts.OnClick();eq(invites[#invites],"Customer 1110")
+assert(firstCard);advance(31)
+if flavor == "forever" then
+    firstCard.scripts.OnClick(firstCard)
+    LockSmithProTabContentjobboard.inviteBtn.scripts.OnClick()
+else
+    firstCard.inviteBtn.scripts.OnClick()
+end
+eq(invites[#invites],"Customer 1110")
 A.Dashboard:ClearAllJobs()
 for _,f in ipairs(frames) do if rawget(f,"index") then eq(rawget(f,"job"),nil,"release card data") end end
 -- Repeated ad timer restarts allocate no frames and cancellation stops callbacks.
@@ -319,6 +366,316 @@ SendChatMessage=nativeSend;C_ChatInfo.SendChatMessage=nil
 assert(A.Advertisement:SendYellAdvertisement())
 SendChatMessage=legacySend;C_ChatInfo.SendChatMessage=nativeSend
 LockSmithProDB.adMessage=originalAd;LockSmithProDB.adChannels=originalChannels
+
+if flavor == "forever" then
+    local servicesID = 7
+    GetChannelList = function() return 1, "Handel", false, 4, "Services", false, servicesID, "Dienste", false end
+    C_ChatInfo.GetChannelInfoFromIdentifier = function(id)
+        if id == tostring(servicesID) then return {zoneChannelID=42, name="Dienste"} end
+        if id == "1" then return {zoneChannelID=2, name="Handel"} end
+        return {zoneChannelID=0, name="Services"}
+    end
+    assert(LockSmithProDB.adChannels.services, "enable Services for existing Forever users by default")
+    LockSmithProDB.adChannels={trade=true,services=true}
+    local countBefore=#whispers
+    SlashCmdList.LockSmithPro("ad")
+    eq(#whispers,countBefore+2)
+    eq(whispers[#whispers].target,7,"Services advertisement uses the joined channel slot")
+    servicesID=9
+    LockSmithProDB.adChannels.trade=false
+    SlashCmdList.LockSmithPro("ad")
+    eq(whispers[#whispers].target,9,"resolve the slot again after channels move")
+    GetChannelList=function() return 4,"Services",false end
+    countBefore=#whispers
+    SlashCmdList.LockSmithPro("ad")
+    eq(#whispers,countBefore,"skip an unjoined Services channel and its custom namesake")
+    LockSmithProDB.adChannels=originalChannels
+    GetChannelList=nil
+    C_ChatInfo.GetChannelInfoFromIdentifier=nil
+
+    A:Stop();A:Start();advance(31)
+    local tradePartner=units.NPC
+    units.NPC=nil;money=0
+    event("TRADE_SHOW")
+    units.NPC=tradePartner;money=12500
+    event("TRADE_MONEY_CHANGED")
+    units.NPC=nil;money=0
+    event("TRADE_CLOSED")
+    LE_GAME_ERR_TRADE_COMPLETE=1234
+    outgoingRestricted=true
+    countBefore=#whispers
+    event("UI_INFO_MESSAGE",LE_GAME_ERR_TRADE_COMPLETE,"Localized trade completion")
+    eq(A.Statistics:GetSessionGold(),12500,"tip and full recipient sampled during the open trade")
+    advance(3)
+    eq(#whispers,countBefore,"blocked automatic thank-you")
+    local editBox={}
+    function editBox:SetTellTarget(target) self.target=target end
+    function editBox:SetChatType(kind) self.kind=kind end
+    function editBox:SetText(message) self.message=message end
+    ChatFrameUtil.ChooseBoxForSend=function() return editBox end
+    ChatFrameUtil.ActivateChat=function(box) box.focused=true end
+    SlashCmdList.LockSmithPro("thank")
+    eq(editBox.message,nil,"wait for the chat frame to clear the slash command")
+    advance(0)
+    eq(editBox.target,"Alex Oak","manual draft keeps the full Forever recipient")
+    eq(editBox.kind,"WHISPER")
+    eq(editBox.message,"Thank you for the 1g 25s tip! <3")
+    assert(editBox.focused)
+    eq(#whispers,countBefore,"draft waits for the player to send")
+    units.NPC=tradePartner;money=750
+    outgoingRestricted=false
+end
+
+-- The visible timer updates, freezes on Stop, and resets on Start.
+A:Stop();A:Start()
+SlashCmdList.LockSmithPro("")
+eq(A.Statistics:GetSessionGoldPerHour(),0,"rate is defined at zero elapsed time")
+A.Statistics:TrackGoldReceived(20000,"Timer Buyer")
+advance(120)
+local rateText=LockSmithProTabContentjobboard.sessionRateText
+local runningRate=flavor == "forever" and "00:02:00" or "00:02:00  |  GPH: 60g"
+eq(rateText:GetText(),runningRate)
+if flavor == "forever" then eq(LockSmithProTabContentjobboard.gphText:GetText(),"60g") end
+A:Stop();advance(60)
+eq(rateText:GetText(),runningRate)
+eq(A.Statistics:GetSessionGoldPerHour(),600000,"stopped rate stays fixed")
+A:Start()
+eq(rateText:GetText(),flavor == "forever" and "00:00:00" or "00:00:00  |  GPH: 0c")
+
+if flavor == "forever" then
+    LockSmithProTabstats.scripts.OnClick()
+    local session=LockSmithProTabContentstats
+    eq(session.sessionValues[1]:GetText(),"00:00:00")
+    local overviewBody = session.statsScrollChild
+    eq(overviewBody:GetAlpha(),0.5,"entering Session starts the page fade")
+    A.Statistics:TrackGoldReceived(10000,"Ledger Buyer",{sturdy=2})
+    A.Dashboard:UpdateJobBoardStatus()
+    eq(session.sessionValues[2].textColor[3],0.39,"new tips highlight immediately")
+    eq(session.sessionValues[5].textColor[3],0.39,"new boxes highlight immediately")
+    advance(60)
+    overviewBody.scripts.OnUpdate(overviewBody)
+    session.scripts.OnUpdate(session)
+    eq(overviewBody:GetAlpha(),1)
+    eq(overviewBody.scripts.OnUpdate,nil)
+    eq(session.sessionValues[2].textColor[3],1)
+    eq(session.scripts.OnUpdate,nil)
+    eq(session.sessionValues[1]:GetText(),"00:01:00","Session clock ticks on the selected tab")
+    eq(session.sessionValues[2]:GetText(),"1g")
+    eq(session.sessionValues[3]:GetText(),"60g")
+    eq(session.boxListLines[1].label:GetText(),"Sturdy Junkbox")
+    eq(session.boxListLines[1].skill:GetText(),"175")
+    eq(session.boxListLines[1].count:GetText(),"2")
+    local oldShowPopup=StaticPopup_Show
+    local confirmation
+    StaticPopup_Show=function(key) confirmation=key end
+    session.resetStatsBtn.scripts.OnClick()
+    eq(LockSmithProDB.stats.totalGold > 0,true,"wait for reset confirmation")
+    StaticPopupDialogs[confirmation].OnAccept()
+    StaticPopup_Show=oldShowPopup
+    eq(session.lifetimeValues[1]:GetText(),"0c")
+    eq(session.boxListLines[1].label:GetText(),"No boxes recorded yet")
+
+    LockSmithProTabsettings.scripts.OnClick()
+    local sections=LockSmithProTabContentsettings.settingsSections
+    assert(sections[1].body:IsShown())
+    assert(sections[1].indicator:IsShown())
+    sections[2].button.scripts.OnClick()
+    eq(sections[1].body:IsShown(),false)
+    eq(sections[1].indicator:IsShown(),false)
+    assert(sections[2].body:IsShown())
+    assert(sections[2].indicator:IsShown())
+    local monitorBefore=LockSmithProDB.monitorServices
+    local services=LockSmithProDashboardSettingservices
+    services:SetChecked(false)
+    services.scripts.OnClick(services)
+    eq(LockSmithProDB.adChannels.services,false)
+    eq(LockSmithProDB.monitorServices,monitorBefore,"advertising and monitoring Services are separate settings")
+    sections[3].button.scripts.OnClick()
+    LockSmithProDB.adMessage="Updated from Blizzard Settings"
+    sections[2].button.scripts.OnClick()
+    eq(LockSmithProAdMsgBox:GetText(),LockSmithProDB.adMessage,"refresh controls when returning to a settings group")
+    eq(#sections,4,"ad presets use the Advertising section")
+    local advertising=LockSmithProTabContentsettings
+    assert(LockSmithProAdMsgBox:IsMultiLine())
+    local longAd=string.rep("Lockpicking available. ",12)
+    local stringHeight=methods.GetStringHeight
+    methods.GetStringHeight=function(self)
+        return self:GetText()==longAd and 94 or stringHeight(self)
+    end
+    LockSmithProAdMsgBox:SetText(longAd)
+    LockSmithProAdMsgBox.scripts.OnCursorChanged(LockSmithProAdMsgBox,0,-75,0,12)
+    eq(LockSmithProAdMsgBox:GetHeight(),100,"the text area grows to fit wrapped lines")
+    eq(LockSmithProAdMsgBoxScroll:GetHeight(),60)
+    eq(LockSmithProAdMsgBoxScroll:GetVerticalScroll(),27,"a caret on a lower line stays in view")
+    LockSmithProAdMsgBox.scripts.OnCursorChanged(LockSmithProAdMsgBox,0,-3,0,12)
+    eq(LockSmithProAdMsgBoxScroll:GetVerticalScroll(),3,"moving up follows the caret")
+    methods.GetStringHeight=stringHeight
+    eq(#advertising.presetRows,1,"new settings start with one preset row")
+    LockSmithProAdMsgBox:SetText("%SPELL_LINK% available at the bank")
+    LockSmithProAdMsgBox.scripts.OnTextChanged(LockSmithProAdMsgBox,true)
+    services:SetChecked(true)
+    services.scripts.OnClick(services)
+    advertising.presetRows[1].name:SetText("Bank")
+    advertising.presetRows[1].save.scripts.OnClick()
+    assert(advertising.presetRows[1].highlight:IsShown())
+    LockSmithProAdMsgBox:SetText("A different ad")
+    LockSmithProAdMsgBox.scripts.OnTextChanged(LockSmithProAdMsgBox,true)
+    eq(advertising.presetRows[1].highlight:IsShown(),false,"an edited ad no longer matches the saved preset")
+    services:SetChecked(false)
+    services.scripts.OnClick(services)
+    advertising.presetRows[1].load.scripts.OnClick()
+    eq(LockSmithProAdMsgBox:GetText(),"%SPELL_LINK% available at the bank","loading updates the current editor in place")
+    eq(services:GetChecked(),true,"loading updates destination controls in place")
+    assert(advertising.presetRows[1].highlight:IsShown())
+    services:SetChecked(false)
+    services.scripts.OnClick(services)
+    eq(advertising.presetRows[1].highlight:IsShown(),false,"destination changes update the active highlight")
+    advertising.presetRows[1].load.scripts.OnClick()
+    assert(advertising.presetPreview:GetText():find("[Pick Lock]",1,true))
+    eq(advertising.presetBudget:GetText(),#"[Pick Lock] available at the bank".." characters")
+    local accented=string.char(195,169)
+    LockSmithProAdMsgBox:SetText(accented)
+    LockSmithProAdMsgBox.scripts.OnTextChanged(LockSmithProAdMsgBox,true)
+    eq(advertising.presetBudget:GetText(),"1 character")
+    LockSmithProAdMsgBox:SetText(string.rep(accented,128))
+    LockSmithProAdMsgBox.scripts.OnTextChanged(LockSmithProAdMsgBox,true)
+    eq(advertising.presetBudget:GetText(),"128 characters  ·  Too long to send")
+    advertising.presetRows[1].load.scripts.OnClick()
+    local heightBefore=sections[2].body:GetHeight()
+    for i=2,8 do advertising.addPreset.scripts.OnClick() end
+    eq(#advertising.presetRows,8)
+    assert(sections[2].body:GetHeight()>heightBefore,"the scrollable body grows with the list")
+    assert(LockSmithProDB.adPresets[8],"new slots are saved")
+    assert(not A.Advertisement:LoadPreset(8),"empty slots cannot be loaded")
+    advertising.presetRows[8].name:SetText("Duplicate")
+    advertising.presetRows[8].save.scripts.OnClick()
+    assert(advertising.presetRows[8].highlight:IsShown())
+    eq(advertising.presetRows[1].highlight:IsShown(),false,"only one matching preset is highlighted")
+    advertising.presetRows[1].name:SetText("Unsaved rename")
+    advertising.presetRows[8].up.scripts.OnClick()
+    eq(A.Advertisement:GetPresetSlots()[7],8)
+    eq(LockSmithProDB.adPresetOrder[7],8,"store the chosen order")
+    assert(advertising.presetRows[8].highlight:IsShown(),"the active preset keeps its highlight when moved")
+    eq(advertising.presetRows[1].name:GetText(),"Unsaved rename")
+    advertising.addPreset.scripts.OnClick()
+    eq(A.Advertisement:GetPresetSlots()[9],9,"append a new preset after reordering")
+    eq(LockSmithProDB.adPresets[8].name,"Duplicate","adding does not replace a moved preset")
+    advertising.presetRows[8].down.scripts.OnClick()
+    eq(A.Advertisement:GetPresetSlots()[8],8)
+    sections[1].button.scripts.OnClick()
+    sections[2].button.scripts.OnClick()
+    eq(advertising.presetRows[8].point[5],-7*29,"returning to Advertising uses the saved row order")
+
+    A.Dashboard:ClearAllJobs()
+    LockSmithProTabjobboard.scripts.OnClick()
+    local board=LockSmithProTabContentjobboard
+    A.Dashboard:AddJob("Corin Vale","lockpick please",nil,"Services",1)
+    advance(31)
+    board.inviteBtn.scripts.OnClick()
+    eq(board.customerStatus:GetText(),"Invite sent")
+    A.Dashboard:AddJob("Mira Ash","lockpick please",nil,"WHISPER",1)
+    eq(board.customerText:GetText(),"Corin Vale","pin the active customer over fresh requests")
+    units.party1={"Corin","Vale"};groupCount=2
+    event("GROUP_ROSTER_UPDATE")
+    eq(board.customerStatus:GetText(),"In party")
+    board.watchBtn.scripts.OnClick()
+    eq(LockSmithProWatch.customer:GetText(),"Corin Vale")
+    eq(LockSmithProWatch.queue:GetText(),"1 waiting")
+    assert(LockSmithProWatch:IsShown() and not LockSmithProDashboard:IsShown())
+    SlashCmdList.LockSmithPro("watch")
+    assert(LockSmithProDashboard:IsShown() and not LockSmithProWatch:IsShown())
+    units.NPC={"Corin","Vale"};money=500;slot7=nil
+    local zone = "Stormwind City"
+    GetRealZoneText = function() return zone end
+    event("TRADE_SHOW")
+    event("TRADE_ACCEPT_UPDATE",1,1)
+    event("UI_INFO_MESSAGE",1,ERR_TRADE_COMPLETE)
+    eq(LockSmithProDB.stats.locations[zone].gold,500,"attribute the completed trade to the current zone")
+    zone = nil
+    for _, row in ipairs(frames) do
+        if rawget(row, "job") and row.job.sender == "Corin Vale" then
+            eq(row.status:GetText(),"Completed","confirmed trade changes the row")
+        end
+    end
+    advance(91)
+    for _, row in ipairs(frames) do
+        assert(not rawget(row, "job") or row.job.sender ~= "Corin Vale")
+    end
+    units.party1=nil;groupCount=0
+
+    A:Stop()
+    local history=LockSmithProDB.stats.sessionHistory
+    eq(history[1].gold,500)
+    A.Statistics:EndSession()
+    eq(#history,1,"ending a session twice keeps only one record")
+    for i=1,22 do
+        A:Start()
+        A.Statistics:TrackGoldReceived(100*i,"History Buyer")
+        advance(60)
+        A:Stop()
+    end
+    eq(#history,20)
+    eq(history[1].gold,2200)
+    eq(history[20].gold,300)
+    LockSmithProTabstats.scripts.OnClick()
+    session.historyBtn.scripts.OnClick()
+    assert(session.historyChart:IsShown())
+    eq(session.historyList.rows[1].elapsed:GetText(),"00:01:00")
+    eq(session.historyBody:GetAlpha(),0.5,"History starts with the same fade")
+    advance(0.1)
+    session.historyBody.scripts.OnUpdate(session.historyBody)
+    local alpha = session.historyBody:GetAlpha()
+    assert(alpha > 0.5 and alpha < 1)
+    session.historyBtn.scripts.OnClick()
+    eq(session.historyBody:GetAlpha(),alpha,"clicking the active view does not restart the fade")
+    GetCVar = function() return "0" end
+    session.overviewBtn.scripts.OnClick()
+    eq(overviewBody:GetAlpha(),1,"reduced motion switches pages immediately")
+    eq(overviewBody.scripts.OnUpdate,nil)
+
+    A:Start()
+    zone = "Stormwind City"
+    A.Statistics:TrackGoldReceived(0,"Traveling Buyer",{sturdy=500})
+    A.Statistics:TrackGoldReceived(0,"Traveling Buyer",{sturdy=68})
+    zone = "Ironforge"
+    A.Statistics:TrackGoldReceived(6000,"Traveling Buyer",{sturdy=1})
+    A.Statistics:TrackGoldReceived(0,"Another Buyer",{sturdy=1})
+    A:Stop()
+    eq(session.scripts.OnUpdate,nil,"reduced motion also skips stat highlights")
+    GetCVar = nil
+    local stats = LockSmithProDB.stats
+    eq(stats.locations["Stormwind City"].boxes,568)
+    eq(stats.locations["Stormwind City"].jobs,2,"repeat trades in one zone count as one local job")
+    eq(stats.locations.Ironforge.jobs,2,"a customer is counted once in each zone")
+    eq(stats.biggestTip,6000)
+    eq(stats.bestSessionBoxes,570)
+    eq(session.locationsPanel.rows[1].zone:GetText(),"Stormwind City")
+    eq(session.locationsPanel.rows[1].boxes:GetText(),"568")
+    eq(session.locationsPanel.rows[2].average:GetText(),"30s")
+    eq(session.recordValues[2]:GetText(),"570")
+    eq(session.recordValues[3]:GetText(),"570 / 1000")
+    A.Statistics:ResetStats()
+    A.Dashboard:UpdateStatsTab()
+    eq(next(stats.locations),nil)
+    eq(stats.biggestTip,0)
+    eq(stats.bestSessionBoxes,0)
+    assert(session.locationsPanel.empty:IsShown() and not session.locationsPanel.rows[1]:IsShown())
+    GetRealZoneText = nil
+
+    LockSmithProDB.adMessage="%SPELL_LINK% in Services"
+    LockSmithProDB.adChannels={services=true}
+    A.Advertisement:SavePreset(1,"City")
+    LockSmithProDB.adMessage="Other"
+    LockSmithProDB.adChannels.services=false
+    A.Advertisement:LoadPreset(1)
+    eq(LockSmithProDB.adMessage,"%SPELL_LINK% in Services")
+    assert(LockSmithProDB.adChannels.services)
+    LockSmithProDB.adChannels.services=false
+    assert(LockSmithProDB.adPresets[1].channels.services,"loading does not share the preset's channel table")
+    local preview, bytes, valid=A.Advertisement:GetPreview()
+    eq(bytes,#preview)
+    assert(preview:find("Pick Lock",1,true) and valid)
+end
 
 -- The minimap button follows the map edge at every size, shape and UI scale.
 local button=LockSmithProMinimapButton

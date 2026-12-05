@@ -186,16 +186,16 @@ function LockSmithPro.ChatMonitor:ProcessLockpickRequest(message, sender, channe
         -- Send low skill whisper if enabled
         LockSmithPro.AutoResponse:HandleInsufficientSkill(sender, boxData)
     else
-        if CanInvite(sender) and ((phraseMatched and LockSmithProDB.autoInviteOnMatch)
-            or (channelName == "WHISPER" and LockSmithProDB.autoInviteWhisper)) then
-            LockSmithPro.Utils:InvitePlayer(sender, true)
-        end
         -- Add to dashboard job board
         if LockSmithPro.Dashboard then
             LockSmithPro.Dashboard:AddJob(sender, message, boxData, channelName, requiredSkill)
         else
             -- Fallback to popup if dashboard not available
             LockSmithPro.UI:ShowNotificationPopup(sender, boxData, channelName, requiredSkill, message)
+        end
+        if CanInvite(sender) and ((phraseMatched and LockSmithProDB.autoInviteOnMatch)
+            or (channelName == "WHISPER" and LockSmithProDB.autoInviteWhisper)) then
+            LockSmithPro.Utils:InvitePlayer(sender, true)
         end
     end
 end
@@ -209,12 +209,18 @@ local function OnChatMessage(event, ...)
     if event == "CHAT_MSG_CHANNEL" then
         local channelID, channelNumber, channelName = select(7, ...)
         if not LockSmithPro.Compat:IsNumber(channelID) then return end
-        local enabled = (channelID == 1 and LockSmithProDB.monitorGeneral)
-            or (channelID == 2 and LockSmithProDB.monitorTrade)
-            or (channelID == 26 and LockSmithProDB.monitorLFG)
+        local services = LockSmithPro.Compat:IsForever() and LockSmithPro.Utils:IsServicesChannel(channelID, channelName)
+        local enabled
+        if services then
+            enabled = LockSmithProDB.monitorServices
+        else
+            enabled = (channelID == 1 and LockSmithProDB.monitorGeneral)
+                or (channelID == 2 and LockSmithProDB.monitorTrade)
+                or (channelID == 26 and LockSmithProDB.monitorLFG)
+        end
         if not enabled then return end
 
-        LockSmithPro.ChatMonitor:ProcessLockpickRequest(message, sender, channelName, channelNumber, false)
+        LockSmithPro.ChatMonitor:ProcessLockpickRequest(message, sender, services and "Services" or channelName, channelNumber, false)
 
     elseif event == "CHAT_MSG_WHISPER" then
         message, sender = ...
@@ -249,6 +255,7 @@ function LockSmithPro.ChatMonitor:OnInviteSent(playerName)
     local normalized = NormalizeSenderName(playerName)
     if normalized ~= "" then
         LockSmithPro.Compat:Remember(pendingInvites, normalized, 60)
+        if LockSmithPro.Dashboard then LockSmithPro.Dashboard:MarkInviteSent(playerName) end
     end
 end
 
@@ -274,7 +281,7 @@ function LockSmithPro.ChatMonitor:RegisterEvents()
                     pendingInvites[normalized] = nil
 
                     -- Remove their jobs from the dashboard
-                    if LockSmithPro.Dashboard then
+                    if LockSmithPro.Dashboard and not LockSmithPro.Compat:IsForever() then
                         LockSmithPro.Dashboard:RemoveJobsBySender(normalized)
                     end
                 elseif GetTime() - inviteTime > 60 then
@@ -286,6 +293,7 @@ function LockSmithPro.ChatMonitor:RegisterEvents()
                     pendingInvites[normalized] = nil
                 end
             end
+            if LockSmithPro.Dashboard then LockSmithPro.Dashboard:RefreshJobRoster() end
         end
     end)
 end

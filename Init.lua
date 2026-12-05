@@ -5,7 +5,7 @@ LockSmithPro = LockSmithPro or {}
 
 -- Addon metadata
 local addonName = ... or "LockSmithPro"
-local addonVersion = "1.1.2"
+local addonVersion = "1.1.3"
 
 -- Runtime state
 local isRunning = false
@@ -17,6 +17,7 @@ local defaultSettings = {
     enabled = false,
     -- Channel monitoring
     monitorTrade = true,
+    monitorServices = true,
     monitorGeneral = true,
     monitorLFG = true,
     monitorSay = true,
@@ -31,6 +32,8 @@ local defaultSettings = {
         yell = false,
     },
     adTimerEnabled = false,
+    adPresets = {},
+    adPresetOrder = {},
     adTimerInterval = 60, -- seconds (default 1 minute)
 
     -- Auto-response settings
@@ -60,8 +63,12 @@ local defaultSettings = {
         totalJobs = 0,
         lastSessionGold = 0,
         bestSessionGold = 0,
+        biggestTip = 0,
+        bestSessionBoxes = 0,
         totalBoxes = 0,
         boxesOpened = {},
+        sessionHistory = {},
+        locations = {},
     },
 
     -- Minimap button
@@ -157,6 +164,18 @@ local function InitializeSavedVariables()
     if type(LockSmithProDB.stats.boxesOpened) ~= "table" then
         LockSmithProDB.stats.boxesOpened = {}
     end
+    if type(LockSmithProDB.stats.sessionHistory) ~= "table" then
+        LockSmithProDB.stats.sessionHistory = {}
+    end
+    local stats = LockSmithProDB.stats
+    if type(stats.biggestTip) ~= "number" then stats.biggestTip = 0 end
+    if type(stats.bestSessionBoxes) ~= "number" then
+        stats.bestSessionBoxes = 0
+        for _, session in ipairs(stats.sessionHistory) do
+            stats.bestSessionBoxes = math.max(stats.bestSessionBoxes, session.boxes or 0)
+        end
+    end
+    if type(stats.locations) ~= "table" then stats.locations = {} end
 
     if type(LockSmithProDB.adChannels) ~= "table" then
         LockSmithProDB.adChannels = {}
@@ -172,6 +191,9 @@ local function InitializeSavedVariables()
     end
     if LockSmithProDB.adChannels.yell == nil then
         LockSmithProDB.adChannels.yell = defaultSettings.adChannels.yell
+    end
+    if type(LockSmithProDB.adChannels.services) ~= "boolean" then
+        LockSmithProDB.adChannels.services = not not LockSmithPro.Compat:IsForever()
     end
 end
 
@@ -220,7 +242,7 @@ function LockSmithPro:Stop()
     LockSmithProDB.enabled = false
 
     -- Save session stats
-    LockSmithPro.Statistics:SaveSessionStats()
+    LockSmithPro.Statistics:EndSession()
 
     local sessionGold = LockSmithPro.Statistics:GetSessionGold()
     print("|cff00ff00LockSmithPro:|r Stopped! Session earnings: " .. LockSmithPro.Utils:FormatGold(sessionGold))
@@ -269,7 +291,7 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         end
 
     elseif event == "PLAYER_LOGOUT" then
-        if isRunning then LockSmithPro.Statistics:SaveSessionStats() end
+        if isRunning then LockSmithPro.Statistics:EndSession() end
     elseif event == "PLAYER_LOGIN" then
         -- Register Blizzard Settings/AddOns panel so it appears in the AddOns list
         if LockSmithPro.UI and LockSmithPro.UI.EnsureSettingsPanelRegistered then

@@ -22,6 +22,15 @@ SlashCmdList["LockSmithPro"] = function(msg)
     elseif cmd == "ad" or cmd == "advertise" then
         LockSmithPro.Advertisement:SendAdvertisement()
 
+    elseif cmd == "watch" and LockSmithPro.Compat:IsForever() then
+        LockSmithPro.Dashboard:ToggleWatch()
+
+    elseif cmd == "thank" then
+        -- The chat frame clears the slash command after this handler returns.
+        C_Timer.After(0, function()
+            LockSmithPro.AutoResponse:DraftThankYou()
+        end)
+
     elseif cmd == "skill" then
         local skill, maxSkill = LockSmithPro.Skills:GetLockpickingSkill()
         print("|cff00ff00LockSmithPro:|r Lockpicking skill: " .. LockSmithPro.Skills:GetDisplayText())
@@ -31,6 +40,8 @@ SlashCmdList["LockSmithPro"] = function(msg)
         print("Total Earned: " .. LockSmithPro.Utils:FormatGold(LockSmithProDB.stats.totalGold))
         print("Total Jobs: " .. LockSmithProDB.stats.totalJobs)
         print("Session Earned: " .. LockSmithPro.Utils:FormatGold(LockSmithPro.Statistics:GetSessionGold()))
+        print("Session Time: " .. LockSmithPro.Statistics:GetSessionTimeText())
+        print("Gold per Hour: " .. LockSmithPro.Utils:FormatGold(LockSmithPro.Statistics:GetSessionGoldPerHour()))
 
         local avgTip = LockSmithPro.Statistics:GetAverageTip()
         if avgTip > 0 then

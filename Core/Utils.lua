@@ -98,6 +98,36 @@ function LockSmithPro.Utils:GetChannelID(channelName)
     return nil
 end
 
+local SERVICES_ZONE_CHANNEL_ID = 42
+
+function LockSmithPro.Utils:IsServicesChannel(zoneChannelID, name)
+    if not LockSmithPro.Compat:IsNumber(zoneChannelID) then return false end
+    if zoneChannelID == SERVICES_ZONE_CHANNEL_ID then return true end
+    if zoneChannelID <= 0 or not LockSmithPro.Compat:IsString(name) then return false end
+    local baseName = name:lower():match("^(.-) %- ") or name:lower()
+    return baseName == "services" or baseName == "trade (services)"
+        or (_G.TRADE_SERVICES and baseName == _G.TRADE_SERVICES:lower())
+end
+
+function LockSmithPro.Utils:GetServicesChannelID()
+    local getInfo = C_ChatInfo and C_ChatInfo.GetChannelInfoFromIdentifier
+    if getInfo and GetChannelList then
+        local channels = {GetChannelList()}
+        for i = 1, #channels, 3 do
+            local id = channels[i]
+            if not channels[i + 2] then
+                local info = getInfo(tostring(id))
+                if info and self:IsServicesChannel(info.zoneChannelID, info.name) then
+                    return id
+                end
+            end
+        end
+        return nil
+    end
+
+    return self:GetChannelID(_G.TRADE_SERVICES or "Trade (Services)") or self:GetChannelID("Services")
+end
+
 function LockSmithPro.Utils:SendToChannel(message, channelName)
     local channelID = self:GetChannelID(channelName)
     if channelID then
@@ -129,7 +159,8 @@ function LockSmithPro.Utils:InvitePlayer(target, automatic)
     local invite = C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit or InviteByName
     if not invite then return false end
     lastInviteTime = GetTime()
-    local ok = pcall(invite, target)
+    local ok, result = pcall(invite, target)
+    ok = ok and result ~= false
     if ok and LockSmithPro.ChatMonitor then LockSmithPro.ChatMonitor:OnInviteSent(target) end
     return ok
 end

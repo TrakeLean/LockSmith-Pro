@@ -182,6 +182,17 @@ local function CreateSettingsPanel()
     end)
     yOffset = yOffset - 25
 
+    if LockSmithPro.Compat:IsForever() then
+        local servicesCheckbox = CreateFrame("CheckButton", "LockSmithProServicesCheck", scrollChild, "ChatConfigCheckButtonTemplate")
+        servicesCheckbox:SetPoint("TOPLEFT", 16, yOffset)
+        _G[servicesCheckbox:GetName() .. "Text"]:SetText("Monitor Services Channel")
+        servicesCheckbox:SetChecked(LockSmithProDB.monitorServices)
+        servicesCheckbox:SetScript("OnClick", function(self)
+            LockSmithProDB.monitorServices = self:GetChecked()
+        end)
+        yOffset = yOffset - 25
+    end
+
     -- General channel checkbox
     local generalCheckbox = CreateFrame("CheckButton", "LockSmithProGeneralCheck", scrollChild, "ChatConfigCheckButtonTemplate")
     generalCheckbox:SetPoint("TOPLEFT", 16, yOffset)
@@ -333,6 +344,17 @@ local function CreateSettingsPanel()
         LockSmithProDB.adChannels.trade = self:GetChecked()
     end)
     yOffset = yOffset - 25
+
+    if LockSmithPro.Compat:IsForever() then
+        local adServicesCheck = CreateFrame("CheckButton", "LockSmithProAdServicesCheck", scrollChild, "ChatConfigCheckButtonTemplate")
+        adServicesCheck:SetPoint("TOPLEFT", 16, yOffset)
+        _G[adServicesCheck:GetName() .. "Text"]:SetText("Services Channel")
+        adServicesCheck:SetChecked(LockSmithProDB.adChannels.services)
+        adServicesCheck:SetScript("OnClick", function(self)
+            LockSmithProDB.adChannels.services = self:GetChecked()
+        end)
+        yOffset = yOffset - 25
+    end
 
     -- General ad channel checkbox
     local adGeneralCheck = CreateFrame("CheckButton", "LockSmithProAdGeneralCheck", scrollChild, "ChatConfigCheckButtonTemplate")

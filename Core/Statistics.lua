@@ -4,7 +4,8 @@
 LockSmithPro = LockSmithPro or {}
 LockSmithPro.Statistics = {}
 
-local sessionStartTime = 0
+local sessionStartTime
+local sessionElapsed = 0
 local sessionGold = 0
 local sessionJobs = 0
 local sessionBoxes = 0
@@ -15,13 +16,13 @@ local pendingTradeBoxCounts = nil
 local tradeCompleted = false
 local tradeWindowOpen = false  -- Track if trade window is currently open
 local lastJobTimeByPartner = {}
+local lastJobTimeByLocation = {}
 local JOB_WINDOW_SECONDS = 600
 local pickedLocksThisTrade = 0  -- Track Pick Lock casts during current trade
 local pickedLockBoxCountsThisTrade = {}  -- Per-box counts for slot 7 Pick Lock casts
 local pickedLocksUnattributedThisTrade = 0  -- Pick locks we couldn't map to a known box key
 local currentSlot7BoxKey = nil
 local tradeStateToken = 0
-local ERR_TRADE_COMPLETE = _G.ERR_TRADE_COMPLETE
 
 -- Pick Lock spell IDs across different WoW versions
 -- We'll check against all of them since spell IDs can vary
@@ -121,9 +122,21 @@ local function GetTradePartnerName(fallbackName)
     return SanitizePartnerName(fallbackName)
         or SanitizePartnerName(LockSmithPro.Compat:UnitAddress("NPC"))
 end
-local function ShouldCountJob(partner)
-    local key = LockSmithPro.Compat:NameKey(partner)
-    return not key or LockSmithPro.Compat:Remember(lastJobTimeByPartner, key, JOB_WINDOW_SECONDS)
+local function TrackLocation(stats, partnerKey, gold, boxes)
+    local zone = GetRealZoneText and TrimString(GetRealZoneText()) or ""
+    if zone == "" and GetZoneText then zone = TrimString(GetZoneText()) end
+    if zone == "" then return end
+
+    local location = stats.locations[zone]
+    if not location then
+        location = {jobs = 0, gold = 0, boxes = 0}
+        stats.locations[zone] = location
+    end
+    if not partnerKey or LockSmithPro.Compat:Remember(lastJobTimeByLocation, zone .. "\001" .. partnerKey, JOB_WINDOW_SECONDS) then
+        location.jobs = location.jobs + 1
+    end
+    location.gold = location.gold + math.max(0, gold)
+    location.boxes = location.boxes + math.max(0, boxes)
 end
 
 local function EnsureBoxStats()
@@ -169,10 +182,45 @@ function LockSmithPro.Statistics:InitSession()
     tradeStateToken = tradeStateToken + 1
     ResetTradeTrackingState()
     lastJobTimeByPartner = {}
+    lastJobTimeByLocation = {}
     sessionStartTime = GetTime()
+    sessionElapsed = 0
     sessionGold = 0
     sessionJobs = 0
     sessionBoxes = 0
+end
+
+function LockSmithPro.Statistics:GetSessionElapsed()
+    if sessionStartTime then return math.max(0, math.floor(GetTime() - sessionStartTime)) end
+    return sessionElapsed
+end
+
+function LockSmithPro.Statistics:GetSessionGoldPerHour(elapsed)
+    elapsed = elapsed or self:GetSessionElapsed()
+    if elapsed < 1 then return 0 end
+    return math.floor(sessionGold * 3600 / elapsed)
+end
+
+function LockSmithPro.Statistics:GetSessionTimeText(elapsed)
+    local seconds = elapsed or self:GetSessionElapsed()
+    return string.format("%02d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
+end
+
+function LockSmithPro.Statistics:EndSession()
+    if not sessionStartTime then return end
+    sessionElapsed = self:GetSessionElapsed()
+    sessionStartTime = nil
+    self:SaveSessionStats()
+    if sessionJobs == 0 then return end
+    local history = LockSmithProDB.stats.sessionHistory
+    table.insert(history, 1, {
+        endedAt = time(),
+        elapsed = sessionElapsed,
+        gold = sessionGold,
+        jobs = sessionJobs,
+        boxes = sessionBoxes,
+    })
+    while #history > 20 do table.remove(history) end
 end
 
 -- Get session gold
@@ -216,15 +264,18 @@ function LockSmithPro.Statistics:TrackGoldReceived(amount, source, boxCounts, ex
         return
     end
 
-    if ShouldCountJob(source) then
-        LockSmithProDB.stats.totalJobs = LockSmithProDB.stats.totalJobs + 1
+    local stats = LockSmithProDB.stats
+    local partnerKey = LockSmithPro.Compat:NameKey(source)
+    if not partnerKey or LockSmithPro.Compat:Remember(lastJobTimeByPartner, partnerKey, JOB_WINDOW_SECONDS) then
+        stats.totalJobs = stats.totalJobs + 1
         sessionJobs = sessionJobs + 1
         print("|cff00ff00LockSmithPro:|r Session jobs: " .. sessionJobs)
     end
 
     if goldReceived > 0 then
         sessionGold = sessionGold + goldReceived
-        LockSmithProDB.stats.totalGold = LockSmithProDB.stats.totalGold + goldReceived
+        stats.totalGold = stats.totalGold + goldReceived
+        stats.biggestTip = math.max(stats.biggestTip, goldReceived)
         print("|cff00ff00LockSmithPro:|r Session gold: " .. LockSmithPro.Utils:FormatGold(sessionGold))
     end
 
@@ -247,6 +298,7 @@ function LockSmithPro.Statistics:TrackGoldReceived(amount, source, boxCounts, ex
         end
         print("|cff00ff00LockSmithPro:|r Received " .. LockSmithPro.Utils:FormatGold(goldReceived) .. " from " .. (source or "Unknown") .. boxNote)
     end
+    TrackLocation(stats, partnerKey, goldReceived, totalBoxes)
 end
 
 -- Get average tip
@@ -263,17 +315,25 @@ function LockSmithPro.Statistics:ResetStats()
     LockSmithProDB.stats.totalJobs = 0
     LockSmithProDB.stats.lastSessionGold = 0
     LockSmithProDB.stats.bestSessionGold = 0
+    LockSmithProDB.stats.biggestTip = 0
+    LockSmithProDB.stats.bestSessionBoxes = 0
     LockSmithProDB.stats.totalBoxes = 0
     LockSmithProDB.stats.boxesOpened = {}
+    LockSmithProDB.stats.sessionHistory = {}
+    LockSmithProDB.stats.locations = {}
     sessionGold = 0
     sessionJobs = 0
     sessionBoxes = 0
     lastJobTimeByPartner = {}
+    lastJobTimeByLocation = {}
+    sessionElapsed = 0
+    if sessionStartTime then sessionStartTime = GetTime() end
 end
 
 -- Save session stats
 function LockSmithPro.Statistics:SaveSessionStats()
     LockSmithProDB.stats.lastSessionGold = sessionGold
+    LockSmithProDB.stats.bestSessionBoxes = math.max(LockSmithProDB.stats.bestSessionBoxes, sessionBoxes)
 
     -- Update best session if current session is better
     if sessionGold > (LockSmithProDB.stats.bestSessionGold or 0) then
@@ -291,6 +351,8 @@ end
 local tradeFrame = CreateFrame("Frame")
 tradeFrame:RegisterEvent("TRADE_SHOW")
 tradeFrame:RegisterEvent("TRADE_ACCEPT_UPDATE")
+tradeFrame:RegisterEvent("TRADE_MONEY_CHANGED")
+tradeFrame:RegisterEvent("TRADE_UPDATE")
 tradeFrame:RegisterEvent("TRADE_CLOSED")
 tradeFrame:RegisterEvent("TRADE_TARGET_ITEM_CHANGED")
 tradeFrame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
@@ -358,16 +420,14 @@ tradeFrame:SetScript("OnEvent", function(self, event, ...)
             LockSmithPro:DebugPrint("Pick Lock cast #" .. pickedLocksThisTrade .. " (spell ID: " .. spellID .. ")")
         end
 
-    elseif event == "TRADE_ACCEPT_UPDATE" then
-        local playerAccepted, targetAccepted = ...
-
-        -- Capture trade data on every accept update (handles tip changes, re-accepts, etc.)
-        -- We DON'T process the trade here - we wait for UI_INFO_MESSAGE with ERR_TRADE_COMPLETE
-        if not tradeCompleted then
+    elseif event == "TRADE_ACCEPT_UPDATE" or event == "TRADE_MONEY_CHANGED" or event == "TRADE_UPDATE" then
+        if tradeWindowOpen and not tradeCompleted then
+            pendingTradePartner = GetTradePartnerName(pendingTradePartner)
             local money = GetTargetTradeMoney()
-            pendingTradeGold = LockSmithPro.Compat:IsNumber(money) and money or 0
-            pendingTradeBoxes, pendingTradeBoxCounts = CountTradeBoxes()
-            LockSmithPro:DebugPrint("Trade data captured - Gold: " .. pendingTradeGold .. ", Boxes: " .. (pendingTradeBoxes or 0))
+            if LockSmithPro.Compat:IsNumber(money) then pendingTradeGold = money end
+            if event == "TRADE_ACCEPT_UPDATE" then
+                pendingTradeBoxes, pendingTradeBoxCounts = CountTradeBoxes()
+            end
         end
 
     elseif event == "UI_INFO_MESSAGE" then
@@ -375,10 +435,12 @@ tradeFrame:SetScript("OnEvent", function(self, event, ...)
         -- ERR_TRADE_COMPLETE fires AFTER all spell casts and trade actions are done on the server
         local arg1, arg2 = ...
         local message = arg2
-        if not LockSmithPro.Compat:IsReadable(message) then return end
-        if message == nil then message = arg1 end
+        if LockSmithPro.Compat:IsReadable(message) and message == nil then message = arg1 end
+        local complete = _G.LE_GAME_ERR_TRADE_COMPLETE and LockSmithPro.Compat:IsNumber(arg1)
+            and arg1 == _G.LE_GAME_ERR_TRADE_COMPLETE
+        complete = complete or (LockSmithPro.Compat:IsString(message) and message == _G.ERR_TRADE_COMPLETE)
 
-        if LockSmithPro.Compat:IsString(message) and message == ERR_TRADE_COMPLETE and not tradeCompleted then
+        if complete and not tradeCompleted then
             tradeCompleted = true
 
             -- Use the data we captured during TRADE_ACCEPT_UPDATE
@@ -424,7 +486,7 @@ tradeFrame:SetScript("OnEvent", function(self, event, ...)
                     LockSmithPro.Dashboard:UpdateJobBoardStatus()
                     -- Remove jobs from this trade partner
                     if partnerForActions then
-                        LockSmithPro.Dashboard:RemoveJobsBySender(partnerForActions)
+                        LockSmithPro.Dashboard:CompleteCustomer(partnerForActions)
                     end
                 end
 

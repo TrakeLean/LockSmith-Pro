@@ -1,7 +1,7 @@
 # LockSmithPro - Professional Lockpicking Service Addon
 
 ![Available on CurseForge](https://img.shields.io/badge/Available_on-CurseForge-6441A4?style=flat&logo=curseforge)
-![Version](https://img.shields.io/badge/Version-1.1.2-brightgreen)
+![Version](https://img.shields.io/badge/Version-1.1.3-brightgreen)
 ![WoW Compatibility](https://img.shields.io/badge/WoW-Classic%20Era%20|%20TBC%20Anniversary%20|%20MoP%20|%20Retail%20|%20Forever-blue)
 
 **The ultimate lockpicking business automation addon for World of Warcraft!** Transform your Rogue into a professional locksmith with automatic chat monitoring, smart notifications, comprehensive earnings tracking, and powerful automation tools. Targets current Retail, Classic Era, TBC Anniversary, MoP Classic, and WoW Forever clients.
@@ -26,6 +26,7 @@ Run `sh tests/run.sh` with Lua 5.1 installed (or set `LUA=/path/to/lua`). Build 
 
 ### **🔍 Intelligent Chat Monitoring**
 - **Multi-channel detection** - Automatically monitors Trade, General, LFG, and Whisper channels
+- **Services in WoW Forever** - Monitor joined Services chat for requests. Settings has separate Services toggles for monitoring and advertisements.
 - **Language-independent box detection** - Recognizes lockbox requests regardless of phrasing
 - **Smart skill checking** - Checks exposed skill values; shows unknown when the client provides no rank
 - **Include/exclude keyword filters** - Customize what triggers notifications
@@ -43,6 +44,7 @@ Run `sh tests/run.sh` with Lua 5.1 installed (or set `LUA=/path/to/lua`). Build 
 ### **💬 Automated Response System**
 - **Low skill whispers** - Automatically notify players when your skill is too low (fully toggleable)
 - **Thank-you whispers** - Optional automatic thank-you messages after receiving tips (2-second delay)
+- **WoW Forever fallback** - If the automatic whisper cannot be submitted, use `/ls thank` to open the latest pending thank-you in chat. Press Enter to send it.
 - **Variable substitution** - Use %CURRENT%, %REQUIRED%, and %TIP% placeholders
 - **Customizable messages** - Edit all auto-response text with raid icon support
 - **Smart timing** - Natural message delays to avoid appearing robotic
@@ -53,6 +55,8 @@ Run `sh tests/run.sh` with Lua 5.1 installed (or set `LUA=/path/to/lua`). Build 
 - **In-window unlock tracking** - Counts Pick Lock spell casts during active trades
 - **Job grouping** - Multiple trades with same player within 10 minutes = one job
 - **Session statistics** - Separate tracking for current session vs. all-time
+- **Session timer and gold per hour** - See elapsed time and the tip rate on the Job Board or with `/ls stats`. Start begins a fresh session, and Stop freezes the final figures.
+- **Personal records and locations (Forever)** - See your biggest single-trade tip, most boxes in a completed session, and progress toward the next box milestone. Location totals show boxes opened and the average tip per job in each zone from newly tracked trades.
 - **Per-box analytics** - See which box types you open most frequently
 - **Average tip calculation** - Know your typical earnings per job
 - **Persistent data** - All stats saved between game sessions
@@ -112,7 +116,8 @@ Run `sh tests/run.sh` with Lua 5.1 installed (or set `LUA=/path/to/lua`). Build 
 - **`/locksmith start`** - Start monitoring
 - **`/locksmith stop`** - Stop monitoring
 - **`/locksmith toggle`** - Toggle on/off
-- **`/locksmith ad`** - Send advertisement to selected channels
+- **`/ls ad`** - Send an advertisement to selected channels. Use this line in a macro to include joined Services chat on Forever.
+- **`/ls thank`** - Open the latest pending thank-you whisper on Forever
 - **`/locksmith skill`** - Check current lockpicking skill
 - **`/locksmith stats`** - View statistics in chat
 - **`/locksmith minimap`** - Toggle minimap button visibility
@@ -379,7 +384,7 @@ LockSmithPro/
 
 ## 📖 Version History
 
-**Current Version:** 1.1.2
+**Current Version:** 1.1.3
 
 ### Recent Updates
 - Initial release with full feature set

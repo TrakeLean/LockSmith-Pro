@@ -1,5 +1,14 @@
 # LockSmithPro - Changelog
 
+## Version 1.1.3 - Forever dashboard and service tracking
+
+- Show elapsed session time and gold per hour on the Job Board and in `/ls stats`.
+- Redesign the WoW Forever dashboard with a customer queue, invite and party status, and a compact Watch window.
+- Add a WoW Forever Session view with recent session history, gold-per-hour charts, personal records, and location statistics.
+- Add Services monitoring and advertisements on WoW Forever, including advertisements sent with `/ls ad`.
+- Save and switch between advertisement messages and channel selections on WoW Forever.
+- Capture the tip and full trade partner while the trade is open. On Forever, `/ls thank` opens a draft when the automatic thank-you cannot be submitted.
+
 ## Version 1.1.2 - Keyword auto-invites
 
 - Fixed two-letter exclusions such as “AV” and “AB” hiding requests that contain ordinary words such as “have” or “available”. Standalone abbreviations still trigger the exclusion.
